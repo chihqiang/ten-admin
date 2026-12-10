@@ -1,0 +1,18 @@
+# dependencies
+node_modules
+
+# build
+dist
+dist-ssr
+coverage
+.vite
+
+# env
+.env
+.env.*
+!.env.example
+
+# local
+*.local
+.DS_Store
+*.log

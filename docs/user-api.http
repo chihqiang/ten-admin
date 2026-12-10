@@ -1,0 +1,196 @@
+# 用户端（C 端）接口 - VS Code REST Client
+#
+# VS Code 扩展：https://marketplace.visualstudio.com/items?itemName=humao.rest-client
+# 用法：打开本文件，在每个请求上方的 “Send Request” 点击执行。
+#
+# 常规流程：
+#   注册 → 登录 → 个人资料 → 修改资料 → 收货地址 → 签到 → 签到状态 → 签到记录 → 刷新 → 退出
+#
+# 说明：
+# - C 端 token 与后台 token 不通用。
+# - 登录请求命名为 login，后续用 {{login.response.body.$.data.token}} 引用。
+# - 刷新请求命名为 refresh，刷新后可用 {{refresh.response.body.$.data.token}}。
+# - 改密、注销会吊销全部会话，放在文件最后，按需单独执行；执行前先重新登录。
+# - 注册/签到重复执行会返回 409，可直接跳过继续。
+
+@baseUrl = http://127.0.0.1:8080/api/v1
+# 如果后端通过 Next 开发服务器代理，改成 http://localhost:3000/api/v1
+@username = member001
+@password = password123
+@nickname = 会员001
+@phone = 13800000000
+@email = member001@example.com
+@month = 2026-11
+
+### 注册
+# 重复运行会返回 409（用户名已存在），可直接执行下面的登录。
+POST {{baseUrl}}/user/auth/register HTTP/1.1
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}",
+  "nickname": "{{nickname}}",
+  "phone": "{{phone}}",
+  "email": "{{email}}"
+}
+
+
+### 登录
+# @name login
+POST {{baseUrl}}/user/auth/login HTTP/1.1
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}"
+}
+
+
+### 获取个人资料
+GET {{baseUrl}}/user/auth/profile HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+### 修改个人资料
+# 只传需要修改的字段，未传字段保持不变。
+PUT {{baseUrl}}/user/auth/profile HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+Content-Type: application/json
+
+{
+  "nickname": "{{nickname}}",
+  "phone": "{{phone}}",
+  "email": "{{email}}"
+}
+
+
+
+### 收货地址
+
+# 内置种子已包含省/市/区数据，代码可先通过 GET /api/v1/regions 查询。
+# 地址名称由服务端根据代码填充，客户端只需提交代码。
+
+# @name createAddress
+POST {{baseUrl}}/user/addresses HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+Content-Type: application/json
+
+{
+  "receiver": "张三",
+  "phone": "13800000000",
+  "provinceCode": "110000",
+  "cityCode": "110100",
+  "districtCode": "110101",
+  "detail": "某街道 1 号",
+  "postalCode": "100000",
+  "isDefault": true
+}
+
+
+### 收货地址列表
+GET {{baseUrl}}/user/addresses HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+### 收货地址详情
+GET {{baseUrl}}/user/addresses/{{createAddress.response.body.$.data.id}} HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+### 修改收货地址
+# isDefault 通过下面的“设为默认”接口单独修改。
+PUT {{baseUrl}}/user/addresses/{{createAddress.response.body.$.data.id}} HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+Content-Type: application/json
+
+{
+  "receiver": "李四",
+  "phone": "13900000000",
+  "provinceCode": "110000",
+  "cityCode": "110100",
+  "districtCode": "110101",
+  "detail": "新地址 2 号",
+  "postalCode": "100000"
+}
+
+
+### 设为默认地址
+PUT {{baseUrl}}/user/addresses/{{createAddress.response.body.$.data.id}}/default HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+### 删除收货地址
+DELETE {{baseUrl}}/user/addresses/{{createAddress.response.body.$.data.id}} HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+### 签到
+# 重复签到返回 409。
+POST {{baseUrl}}/user/checkin/check-in HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+### 签到状态
+GET {{baseUrl}}/user/checkin/status HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+### 签到记录
+# month 格式 YYYY-MM，记得改成当前月份；不传默认当前月份。
+GET {{baseUrl}}/user/checkin/records?month={{month}} HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+### 刷新令牌
+# 刷新会轮换 refreshToken；旧 refreshToken 立即失效。
+# 如需再次刷新，把 body 改成 {{refresh.response.body.$.data.refreshToken}}。
+# @name refresh
+POST {{baseUrl}}/user/auth/refresh HTTP/1.1
+Content-Type: application/json
+
+{
+  "refreshToken": "{{login.response.body.$.data.refreshToken}}"
+}
+
+
+### 刷新后获取个人资料
+# 需要先执行「刷新令牌」请求，否则 refresh.response 变量不存在。
+GET {{baseUrl}}/user/auth/profile HTTP/1.1
+Authorization: Bearer {{refresh.response.body.$.data.token}}
+
+
+### 退出当前会话
+# 退出只吊销当前会话，其他设备不受影响。
+POST {{baseUrl}}/user/auth/logout HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+
+
+############################################################
+# 危险操作：以下请求会吊销会话或删除账号，按需单独执行。
+# 执行前请确保上面的 login 请求刚执行过且 token 有效。
+# 改密后如需注销，请把顶部 @password 改成新密码并重新登录。
+############################################################
+
+
+### 修改密码
+# 成功后全部会话失效；把顶部 @password 改成 newpassword456 后重新登录。
+PUT {{baseUrl}}/user/auth/password HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+Content-Type: application/json
+
+{
+  "oldPassword": "{{password}}",
+  "newPassword": "newpassword456"
+}
+
+
+### 注销账号
+# 软删除账号并吊销全部会话；用户名不会立即释放。
+DELETE {{baseUrl}}/user/auth/account HTTP/1.1
+Authorization: Bearer {{login.response.body.$.data.token}}
+Content-Type: application/json
+
+{
+  "password": "{{password}}"
+}

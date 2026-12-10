@@ -32,3 +32,13 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+ten-admin
+# 本地 SQLite 数据目录
+data/
+
+# pnpm store (local installs)
+.pnpm-store/
+.gocache/
+.gomodcache/
+

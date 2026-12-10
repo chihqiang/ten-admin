@@ -1,0 +1,196 @@
+# 服务名：填充日志的 app 字段与链路追踪的服务名
+name: ${APP_NAME:-ten-admin}
+
+host: ${APP_HOST:-0.0.0.0}
+port: ${APP_PORT:-8080}
+
+health:
+  enabled: true
+  path: /health
+
+logger:
+  mode: console
+  encoding: json
+  level: ${LOG_LEVEL:-info}
+
+middlewares:
+  recovery:
+    enabled: true
+  requestID:
+    enabled: true
+  trace:
+    enabled: ${OTEL_ENABLED:-false}
+    ignorePaths: ["/health"]
+    name: ${OTEL_SERVICE_NAME:-ten-admin}
+    endpoint: ${OTEL_ENDPOINT:-127.0.0.1:4317}
+    batcher: ${OTEL_BATCHER:-otlpgrpc}
+    sampler: ${OTEL_SAMPLER:-1.0}
+  log:
+    enabled: true
+    skipPaths: ["/health"]
+  maxBytes:
+    enabled: true
+    limit: 6291456
+
+# 数据库：切换 driver 即可适配，无需改代码
+#   mysql    -> database 为库名，默认端口 3306
+#   postgres -> database 为库名，默认端口 5432
+#   sqlite   -> database 为文件路径
+db:
+  driver: ${DB_DRIVER:-sqlite}
+  host: ${DB_HOST:-127.0.0.1}
+  port: ${DB_PORT:-3306}
+  username: ${DB_USERNAME:-ten_admin}
+  password: ${DB_PASSWORD:-}
+  database: ${DB_NAME:-./data/admin.db}
+
+task:
+  # 执行记录保留 30 天
+  runRetention: 720h
+  # 每个任务最多保留 1000 条
+  maxRunsPerTask: 1000
+
+jwt:
+  # 必须通过 JWT_SECRET 注入至少 32 位的随机密钥，未设置时启动会失败。
+  secret: ${JWT_SECRET:-dev-only-change-me-please-32bytes}
+  allowInsecureSecret: ${ALLOW_INSECURE_SECRET:-false}
+  expire: 24h
+  # 刷新令牌有效期；刷新时会轮换并重新计时
+  refreshExpire: 168h
+  issuer: ten-admin
+
+authz:
+  superRoles: [admin]
+  cacheTTL: 5m
+
+admin:
+  # 仅在用户表为空时创建，之后修改无效
+  username: ${ADMIN_USERNAME:-admin}
+  # 首次启动必须通过 ADMIN_PASSWORD 设置初始密码。
+  password: ${ADMIN_PASSWORD:-admin123}
+  # 首次登录后必须先修改密码
+  mustChangePassword: true
+
+# 跨域（前后端分离必配）。enabled 为 false 时不写任何 CORS 响应头。
+cors:
+  enabled: true
+  # 允许的来源。留空表示允许任意来源（浏览器不会携带 Cookie 凭证）；
+  # 生产环境建议写明确域名，例如 https://admin.example.com
+  origins:
+    - http://localhost:5173
+    - http://localhost:3000
+  # 额外的允许请求头；Authorization、Content-Type 等已在默认列表里。
+  headers: []
+
+# 登录安全。数值置 0 可关闭对应能力。
+security:
+  # 可信反向代理的 IP 或 CIDR。只有来自这些地址的请求才会读取
+  # X-Forwarded-For / X-Real-IP，用于登录限流与审计；直连或不可信来源
+  # 一律使用 TCP 对端 IP，防止伪造请求头绕过限流。
+  # 示例：["127.0.0.1", "10.0.0.0/8"]
+  trustedProxies: []
+  login:
+    # 连续失败多少次后锁定账号，0 表示不锁定
+    maxFailures: 5
+    # 锁定时长
+    lockDuration: 15m
+    # 单个 IP 在 rateWindow 内允许的登录请求数，0 表示不限流
+    rateLimit: 20
+    rateWindow: 1m
+  # 密码复杂度。minLength 至少为 8。
+  password:
+    minLength: 8
+    requireUpper: false
+    requireLower: false
+    requireDigit: false
+    requireSymbol: false
+    # 禁止复用最近 5 次密码
+    historyCount: 5
+    # 密码 90 天过期；0 表示不过期
+    expireDays: 90
+  # 登录图形验证码
+  captcha:
+    enabled: false
+    ttl: 5m
+    length: 4
+    width: 120
+    height: 40
+
+  # Passkeys / WebAuthn。生产环境必须使用 HTTPS，且 rpID 与访问域名一致。
+  passkey:
+    enabled: false
+    rpDisplayName: ten-admin
+    rpID: localhost
+    rpOrigins:
+      - https://admin.example.com
+    challengeTTL: 5m
+    userVerification: required
+
+# 审计日志：操作日志与登录日志。
+audit:
+  # 关闭后不再写新日志，历史日志仍可查询。
+  enabled: true
+  # 日志保留时长，0 表示永久保留。
+  retention: 2160h
+
+# 多实例部署时启用 Redis，共享权限缓存与登录限流；单实例可保持关闭。
+redis:
+  enabled: ${REDIS_ENABLED:-false}
+  addr: ${REDIS_ADDR:-127.0.0.1:6379}
+  password: ${REDIS_PASSWORD:-}
+  db: ${REDIS_DB:-0}
+  keyPrefix: ${REDIS_KEY_PREFIX:-ten-admin:}
+
+# 文件存储。本地驱动会把文件写到 root_dir，并通过 url 前缀访问。
+# 也支持 oss / cos / kodo，按 ten-go storage 的配置补充对应字段。
+storage:
+  # 支持 local / oss / cos / kodo，配置字段见 ten-go storage
+  driver: ${STORAGE_DRIVER:-local}
+  local:
+    root_dir: ${STORAGE_ROOT_DIR:-./data/uploads}
+    # 对外访问地址前缀；可以是 CDN / 网关 / 后端完整地址。
+    url: ${STORAGE_URL:-http://127.0.0.1:8080/uploads}
+  # 单个文件最大字节数，默认 5MB
+  maxSize: 5242880
+  # 允许的 MIME 类型；留空默认允许常见图片
+  allowedTypes:
+    - image/jpeg
+    - image/png
+    - image/gif
+    - image/webp
+
+# 通用支付。
+payment:
+  # 生产环境必须配置独立密钥，不要复用 JWT secret。
+  tokenSecret: ${PAYMENT_TOKEN_SECRET:-dev-payment-token-secret-change-me}
+  tokenTTL: 30m
+  intentTTL: 30m
+  publicRateLimit: ${PAYMENT_PUBLIC_RATE_LIMIT:-30}
+  payRateLimit: ${PAYMENT_PAY_RATE_LIMIT:-5}
+  rateWindow: 1m
+
+# 请求体加密。未配置 currentKid 时不启用。
+requestCrypt:
+  # 当前优先使用的密钥版本。
+  currentKid: "dev"
+  # RSA 私钥列表，使用 OpenSSL 生成 PKCS#8 PEM。
+  # 开发环境示例：
+  #   mkdir -p data/security
+  #   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+  #     -out data/security/dev.pem
+  #   chmod 600 data/security/dev.pem
+  keys:
+    - kid: "dev"
+      privateKeyFile: "./data/security/dev.pem"
+  # 客户端时间戳允许的最大偏差。
+  clockSkew: 1m
+  # nonce 防重放缓存时长，应不小于 clockSkew。
+  nonceTTL: 5m
+  # 加密信封允许的最大字节数，默认 2MB。
+  maxBody: 2097152
+
+
+# 会员签到。
+checkin:
+  # 每日签到奖励积分，0 表示不发放。
+  rewardPoints: 1

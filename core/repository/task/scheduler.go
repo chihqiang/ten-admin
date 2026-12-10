@@ -1,0 +1,269 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/chihqiang/ten-go/core/logger"
+	coreservice "github.com/chihqiang/ten-go/core/service"
+	"gorm.io/gorm"
+
+	"chihqiang/ten-admin/core/kit"
+	corescheduler "chihqiang/ten-admin/core/scheduler"
+	"chihqiang/ten-admin/model"
+)
+
+// Locker 是任务执行使用的分布式锁。Redis 不可用时为 nil。
+type Locker interface {
+	TryLock(ctx context.Context, key string, ttl time.Duration) (unlock func(), err error)
+}
+
+// Config 是执行器的保留策略与分布式锁配置。
+type Config struct {
+	RunRetention   time.Duration
+	MaxRunsPerTask int
+	Locker         Locker
+}
+
+var _ coreservice.Service = (*Scheduler)(nil)
+
+// Scheduler 负责加载启用任务并按 cron 执行。
+type Scheduler struct {
+	db             *gorm.DB
+	handlers       *Handlers
+	cron           *corescheduler.Scheduler
+	locker         Locker
+	runRetention   time.Duration
+	maxRunsPerTask int
+
+	// execCtx 在 Stop 时取消，让运行中的任务可以及时退出。
+	execCtx context.Context
+	cancel  context.CancelFunc
+	// running 是进程内互斥，保证同一任务在单实例上不会因 cron 重叠而并发执行；
+	// Redis 锁只负责跨实例互斥。
+	runMu   sync.Mutex
+	running map[int64]struct{}
+}
+
+// NewScheduler 创建调度器；Start 之前也可以增删任务。
+func NewScheduler(database *gorm.DB, handlers *Handlers, cfg Config) *Scheduler {
+	execCtx, cancel := context.WithCancel(context.Background())
+	return &Scheduler{
+		db:             database,
+		handlers:       handlers,
+		cron:           corescheduler.New(),
+		locker:         cfg.Locker,
+		runRetention:   cfg.RunRetention,
+		maxRunsPerTask: cfg.MaxRunsPerTask,
+		execCtx:        execCtx,
+		cancel:         cancel,
+		running:        make(map[int64]struct{}),
+	}
+}
+
+// Start 启动 cron 并加载启用任务。
+func (s *Scheduler) Start() {
+	s.cron.Start()
+	ctx := context.Background()
+	s.Reload(ctx)
+	s.cleanupAllRuns(ctx)
+}
+
+// Stop 停止调度并等待正在执行的任务结束。
+func (s *Scheduler) Stop() {
+	s.cancel()
+	s.cron.Stop()
+}
+
+// Reload 重新加载启用任务。任务增删改后调用。
+func (s *Scheduler) Reload(ctx context.Context) {
+	var tasks []model.ScheduledTask
+	if err := s.db.WithContext(ctx).
+		Where("status = ?", model.StatusEnabled).
+		Find(&tasks).Error; err != nil {
+		logger.WarnCtx(ctx, "task: 加载任务失败", logger.Err(err))
+		return
+	}
+	jobs := make(map[int64]corescheduler.Job, len(tasks))
+	for _, task := range tasks {
+		taskID := task.ID
+		jobs[taskID] = corescheduler.Job{
+			Expr: task.CronExpr,
+			Run: func() {
+				if _, err := s.run(context.Background(), taskID, "cron", nil); err != nil && !errors.Is(err, ErrRunning) {
+					logger.Warn("task: cron 执行失败", logger.Int64("task_id", taskID), logger.Err(err))
+				}
+			},
+		}
+	}
+	for _, err := range s.cron.Replace(jobs) {
+		logger.WarnCtx(ctx, "task: 注册 cron 失败", logger.Err(err))
+	}
+}
+
+// RunNow 手动执行任务。执行失败会体现在返回的 TaskRun.Status 中。
+func (s *Scheduler) RunNow(ctx context.Context, taskID int64) (*model.TaskRun, error) {
+	return s.run(ctx, taskID, "manual", nil)
+}
+
+// RunNowWithParams 使用本次执行参数覆盖任务默认参数后手动执行。
+func (s *Scheduler) RunNowWithParams(ctx context.Context, taskID int64, params *string) (*model.TaskRun, error) {
+	return s.run(ctx, taskID, "manual", params)
+}
+
+// run 执行一次任务并记录结果。
+func (s *Scheduler) run(ctx context.Context, taskID int64, trigger string, paramsOverride *string) (*model.TaskRun, error) {
+	if !s.acquire(taskID) {
+		return nil, ErrRunning
+	}
+	defer s.release(taskID)
+
+	var task model.ScheduledTask
+	if err := s.db.WithContext(ctx).First(&task, taskID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("task: 查询任务失败: %w", err)
+	}
+	fn, ok := s.handlers.Get(task.Handler)
+	if !ok {
+		return nil, ErrHandlerUnknown
+	}
+
+	if s.locker != nil {
+		unlock, err := s.locker.TryLock(ctx, fmt.Sprintf("task:%d", taskID), 10*time.Minute)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+
+	run := model.TaskRun{
+		TaskID: task.ID, TaskName: task.Name, Trigger: trigger,
+		Status: "running", StartedAt: time.Now(),
+	}
+	if err := s.db.WithContext(ctx).Create(&run).Error; err != nil {
+		return nil, fmt.Errorf("task: 创建执行记录失败: %w", err)
+	}
+
+	// 任务执行不随请求取消而中止，但会随进程关闭（execCtx 取消）而结束。
+	execCtx, cancel := context.WithTimeout(s.execCtx, 5*time.Minute)
+	defer cancel()
+	taskParams := task.Params
+	if paramsOverride != nil {
+		taskParams = *paramsOverride
+	}
+	message, execErr := s.callTask(execCtx, fn, taskParams)
+	finished := time.Now()
+	status := "success"
+	if execErr != nil {
+		status = "failed"
+		if message == "" {
+			message = execErr.Error()
+		}
+	}
+
+	run.Status = status
+	run.Message = kit.TruncateString(message, 1024)
+	run.FinishedAt = finished
+	run.DurationMs = finished.Sub(run.StartedAt).Milliseconds()
+	if err := s.db.WithContext(ctx).Save(&run).Error; err != nil {
+		logger.WarnCtx(ctx, "task: 更新执行记录失败", logger.Err(err))
+	}
+	if err := s.db.WithContext(ctx).Model(&model.ScheduledTask{}).Where("id = ?", task.ID).
+		Updates(map[string]any{
+			"last_run_at":  finished,
+			"last_status":  status,
+			"last_message": kit.TruncateString(message, 512),
+		}).Error; err != nil {
+		logger.WarnCtx(ctx, "task: 更新任务状态失败", logger.Err(err))
+	}
+	s.cleanupRuns(ctx, task.ID)
+	return &run, nil
+}
+
+// acquire 尝试占用任务的进程内执行权。
+func (s *Scheduler) acquire(taskID int64) bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if _, exists := s.running[taskID]; exists {
+		return false
+	}
+	s.running[taskID] = struct{}{}
+	return true
+}
+
+// release 释放任务的进程内执行权。
+func (s *Scheduler) release(taskID int64) {
+	s.runMu.Lock()
+	delete(s.running, taskID)
+	s.runMu.Unlock()
+}
+
+// cleanupAllRuns 在启动时清理所有任务的历史记录，包括已停用的任务。
+func (s *Scheduler) cleanupAllRuns(ctx context.Context) {
+	if s.runRetention > 0 {
+		cutoff := time.Now().Add(-s.runRetention)
+		if err := s.db.WithContext(ctx).
+			Where("started_at < ?", cutoff).
+			Delete(&model.TaskRun{}).Error; err != nil {
+			logger.WarnCtx(ctx, "task: 清理过期执行记录失败", logger.Err(err))
+		}
+	}
+	if s.maxRunsPerTask <= 0 {
+		return
+	}
+	var taskIDs []int64
+	if err := s.db.WithContext(ctx).Model(&model.TaskRun{}).
+		Distinct("task_id").Pluck("task_id", &taskIDs).Error; err != nil {
+		logger.WarnCtx(ctx, "task: 查询任务历史失败", logger.Err(err))
+		return
+	}
+	for _, taskID := range taskIDs {
+		s.cleanupRuns(ctx, taskID)
+	}
+}
+
+// cleanupRuns 按保留时长与每任务最大条数清理执行记录。
+func (s *Scheduler) cleanupRuns(ctx context.Context, taskID int64) {
+	if s.runRetention > 0 {
+		cutoff := time.Now().Add(-s.runRetention)
+		if err := s.db.WithContext(ctx).
+			Where("task_id = ? AND started_at < ?", taskID, cutoff).
+			Delete(&model.TaskRun{}).Error; err != nil {
+			logger.WarnCtx(ctx, "task: 清理过期执行记录失败", logger.Err(err))
+		}
+	}
+	if s.maxRunsPerTask <= 0 {
+		return
+	}
+	var ids []int64
+	if err := s.db.WithContext(ctx).Model(&model.TaskRun{}).
+		Where("task_id = ?", taskID).
+		Order("id DESC").Offset(s.maxRunsPerTask).Limit(1).
+		Pluck("id", &ids).Error; err != nil {
+		logger.WarnCtx(ctx, "task: 查询待清理执行记录失败", logger.Err(err))
+		return
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if err := s.db.WithContext(ctx).
+		Where("task_id = ? AND id <= ?", taskID, ids[0]).
+		Delete(&model.TaskRun{}).Error; err != nil {
+		logger.WarnCtx(ctx, "task: 清理超出保留数的执行记录失败", logger.Err(err))
+	}
+}
+
+// callTask 执行处理器并捕获 panic。
+func (s *Scheduler) callTask(ctx context.Context, fn Func, params string) (message string, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("task panic: %v", recovered)
+		}
+	}()
+	return fn(ctx, params)
+}

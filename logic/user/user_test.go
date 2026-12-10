@@ -1,0 +1,58 @@
+package user
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"chihqiang/ten-admin/config"
+	"chihqiang/ten-admin/svc"
+)
+
+func TestUserGroupAndUserCRUD(t *testing.T) {
+	database := newTestDB(t)
+	ctx := context.Background()
+	users := NewUserLogic(&svc.ServiceContext{
+		DB:     database,
+		Config: config.Config{Security: config.Security{Password: config.Password{MinLength: 8}}},
+	})
+
+	group, err := users.CreateGroup(ctx, &CreateUserGroupRequest{
+		Name: "普通用户", Sort: 1,
+	})
+	require.NoError(t, err)
+	require.NotZero(t, group.ID)
+
+	user, err := users.Create(ctx, &CreateUserRequest{
+		Username: "user001", Password: "password123",
+		Nickname: "测试用户", GroupID: group.ID,
+	})
+	require.NoError(t, err)
+	require.NotZero(t, user.ID)
+	assert.Equal(t, group.ID, user.GroupID)
+	assert.Empty(t, user.Password, "密码不应出现在返回结果中")
+
+	page, err := users.List(ctx, ListUsersQuery{})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, page.Total)
+	require.Len(t, page.List, 1)
+
+	// 用户名重复。
+	_, err = users.Create(ctx, &CreateUserRequest{
+		Username: "user001", Password: "password123",
+	})
+	assert.ErrorIs(t, err, ErrUserUsernameExists)
+
+	// 用户组下还有用户时不能删除。
+	assert.ErrorIs(t, users.DeleteGroup(ctx, group.ID), ErrUserGroupInUse)
+
+	// 重置密码与状态。
+	require.NoError(t, users.ResetPassword(ctx, user.ID, "newpassword123"))
+	require.NoError(t, users.SetStatus(ctx, user.ID, 0))
+
+	// 删除用户后可以删除用户组。
+	require.NoError(t, users.Delete(ctx, user.ID))
+	require.NoError(t, users.DeleteGroup(ctx, group.ID))
+}

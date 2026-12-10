@@ -1,0 +1,632 @@
+package common
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"chihqiang/ten-admin/core/oidc"
+	"chihqiang/ten-admin/core/permission"
+	"chihqiang/ten-admin/core/repository/oauth"
+	"chihqiang/ten-admin/model"
+	"chihqiang/ten-admin/svc"
+)
+
+var (
+	// ErrInvalidClient 表示客户端不存在、禁用或参数不匹配。
+	ErrInvalidClient = errors.New("oauth: 客户端无效")
+	// ErrInvalidRedirectURI 表示回调地址未登记。
+	ErrInvalidRedirectURI = errors.New("oauth: 回调地址无效")
+	// ErrInvalidScope 表示 scope 不在客户端允许范围内。
+	ErrInvalidScope = errors.New("oauth: scope 无效")
+	// ErrConsentRequired 表示需要用户确认授权。
+	ErrConsentRequired = errors.New("oauth: 需要用户授权")
+	// ErrInvalidGrantType 表示客户端不允许当前 grant_type。
+	ErrInvalidGrantType = errors.New("oauth: grant_type 无效")
+	// ErrPKCERequired 表示缺少或使用了不支持的 PKCE 参数。
+	ErrPKCERequired = errors.New("oauth: 必须使用 PKCE S256")
+	// ErrInvalidSubject 表示主体类型或主体 ID 不合法。
+	ErrInvalidSubject = errors.New("oauth: 授权主体无效")
+	// ErrOIDCUnavailable 表示未配置 OIDC 签名器。
+	ErrOIDCUnavailable = errors.New("oauth: OIDC 未启用")
+)
+
+// Account 可申请的 OAuth scope。
+// OAuthLogic 处理 OAuth2 授权码签发和授权同意。
+type OAuthLogic struct {
+	db       *gorm.DB
+	clients  *oauth.ClientRepository
+	codes    *oauth.AuthorizationCodeRepository
+	consents *oauth.ConsentRepository
+	tokens   *oauth.TokenRepository
+	signer   *oidc.Signer
+	now      func() time.Time
+}
+
+// NewOAuthLogic 创建 OAuth2 授权逻辑。
+func NewOAuthLogic(core *svc.ServiceContext) *OAuthLogic {
+	return &OAuthLogic{
+		db:       core.DB,
+		clients:  oauth.NewClientRepository(core.DB),
+		codes:    oauth.NewAuthorizationCodeRepository(core.DB),
+		consents: oauth.NewConsentRepository(core.DB),
+		tokens:   oauth.NewTokenRepository(core.DB),
+		signer:   core.OIDCSigner,
+		now:      time.Now,
+	}
+}
+
+// AuthorizeRequest 是 /oauth/authorize 的校验后的请求。
+type AuthorizeRequest struct {
+	ClientID            string
+	RedirectURI         string
+	ResponseType        string
+	Scope               string
+	State               string
+	CodeChallenge       string
+	CodeChallengeMethod string
+	Nonce               string
+	SessionID           string
+	SubjectType         string
+	SubjectID           int64
+	Consented           bool
+}
+
+// AuthorizeResult 是授权结果。
+type AuthorizeResult struct {
+	RedirectURL string
+	Client      *model.OAuthClient
+	Scopes      []string
+}
+
+// Authorize 校验授权请求，签发授权码并返回回调地址。
+func (l *OAuthLogic) Authorize(ctx context.Context, req AuthorizeRequest) (*AuthorizeResult, error) {
+	client, err := l.clients.GetClient(ctx, req.ClientID)
+	if err != nil || client.Status != model.StatusEnabled {
+		return nil, ErrInvalidClient
+	}
+	redirects, err := l.clients.GetClientRedirectURIs(ctx, req.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(redirects, req.RedirectURI) {
+		return nil, ErrInvalidRedirectURI
+	}
+	if req.ResponseType != "code" {
+		return nil, ErrInvalidGrantType
+	}
+	grants, err := l.clients.GetClientGrantTypes(ctx, req.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(grants, "authorization_code") {
+		return nil, ErrInvalidGrantType
+	}
+	if req.SubjectType != model.OAuthSubjectAccount && req.SubjectType != model.OAuthSubjectUser {
+		return nil, ErrInvalidSubject
+	}
+	if req.SubjectID <= 0 || !slices.Contains(strings.Fields(client.SubjectTypes), req.SubjectType) {
+		return nil, ErrInvalidSubject
+	}
+	if client.PKCERequired || req.CodeChallenge != "" {
+		if req.CodeChallengeMethod != "S256" || req.CodeChallenge == "" {
+			return nil, ErrPKCERequired
+		}
+	}
+	allowed, err := l.clients.GetClientScopes(ctx, req.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	scopes := l.normalizeScopes(req.Scope)
+	if len(scopes) == 0 {
+		return nil, ErrInvalidScope
+	}
+	if scopes, err = l.filterScopes(scopes, allowed); err != nil {
+		return nil, err
+	}
+	var existingConsent *model.OAuthConsent
+	consent, consentErr := l.consents.GetConsent(ctx, req.SubjectType, req.SubjectID, req.ClientID)
+	switch {
+	case consentErr == nil:
+		existingConsent = consent
+		if !req.Consented && l.scopesCovered(consent.Scope, scopes) {
+			req.Consented = true
+		}
+	case !errors.Is(consentErr, oauth.ErrConsentNotFound):
+		return nil, consentErr
+	}
+	if l.signer == nil && slices.Contains(scopes, permission.OAuthScopeOpenID) {
+		return nil, ErrInvalidScope
+	}
+	if !req.Consented {
+		return &AuthorizeResult{Client: client, Scopes: scopes}, ErrConsentRequired
+	}
+
+	rawCode, codeHash, err := l.newToken()
+	if err != nil {
+		return nil, err
+	}
+	code := &model.OAuthAuthorizationCode{
+		CodeHash: codeHash, ClientID: req.ClientID, SubjectType: req.SubjectType,
+		SubjectID: req.SubjectID, RedirectURI: req.RedirectURI, Scope: l.joinScopes(scopes),
+		CodeChallenge: req.CodeChallenge, CodeChallengeMethod: req.CodeChallengeMethod,
+		Nonce: req.Nonce, SessionID: req.SessionID, ExpiresAt: l.now().Add(time.Minute),
+	}
+	if err := l.codes.CreateAuthorizationCode(ctx, code); err != nil {
+		return nil, err
+	}
+	consentScopes := scopes
+	if existingConsent != nil {
+		consentScopes = l.mergeScopes(existingConsent.Scope, scopes)
+	}
+	if err := l.consents.UpsertConsent(ctx, &model.OAuthConsent{
+		SubjectType: req.SubjectType, SubjectID: req.SubjectID, ClientID: req.ClientID,
+		Scope: l.joinScopes(consentScopes),
+	}); err != nil {
+		return nil, err
+	}
+	target, err := url.Parse(req.RedirectURI)
+	if err != nil {
+		return nil, ErrInvalidRedirectURI
+	}
+	query := target.Query()
+	query.Set("code", rawCode)
+	if req.State != "" {
+		query.Set("state", req.State)
+	}
+	target.RawQuery = query.Encode()
+	return &AuthorizeResult{RedirectURL: target.String(), Client: client, Scopes: scopes}, nil
+}
+
+func (l *OAuthLogic) filterScopes(requested, allowed []string) ([]string, error) {
+	set := make(map[string]struct{}, len(allowed))
+	for _, scope := range allowed {
+		set[scope] = struct{}{}
+	}
+	for _, scope := range requested {
+		if _, ok := set[scope]; !ok {
+			return nil, ErrInvalidScope
+		}
+	}
+	return requested, nil
+}
+
+func (l *OAuthLogic) newToken() (string, string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", "", fmt.Errorf("oauth: 生成授权码失败: %w", err)
+	}
+	raw := base64.RawURLEncoding.EncodeToString(buf)
+	sum := sha256.Sum256([]byte(raw))
+	return raw, hex.EncodeToString(sum[:]), nil
+}
+
+// normalizeScopes 去重并规范化 scope。
+func (l *OAuthLogic) normalizeScopes(value string) []string {
+	seen := make(map[string]struct{})
+	result := make([]string, 0)
+	for _, item := range strings.Fields(value) {
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		result = append(result, item)
+	}
+	return result
+}
+
+// joinScopes 把 scope 列表拼成空格分隔字符串。
+func (l *OAuthLogic) joinScopes(scopes []string) string { return strings.Join(scopes, " ") }
+
+func (l *OAuthLogic) scopesCovered(existing string, requested []string) bool {
+	covered := make(map[string]struct{})
+	for _, scope := range strings.Fields(existing) {
+		covered[scope] = struct{}{}
+	}
+	for _, scope := range requested {
+		if _, ok := covered[scope]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *OAuthLogic) mergeScopes(existing string, requested []string) []string {
+	merged := append([]string{}, strings.Fields(existing)...)
+	seen := make(map[string]struct{}, len(merged))
+	for _, scope := range merged {
+		seen[scope] = struct{}{}
+	}
+	for _, scope := range requested {
+		if _, ok := seen[scope]; ok {
+			continue
+		}
+		seen[scope] = struct{}{}
+		merged = append(merged, scope)
+	}
+	return merged
+}
+
+// TokenRequest 是 /oauth/token 的请求参数。
+type TokenRequest struct {
+	GrantType    string
+	ClientID     string
+	ClientSecret string
+	Code         string
+	RedirectURI  string
+	CodeVerifier string
+	RefreshToken string
+}
+
+// TokenResult 是 OAuth2 token 响应。
+type TokenResult struct {
+	AccessToken  string
+	RefreshToken string
+	TokenType    string
+	ExpiresIn    int64
+	Scope        string
+	IDToken      string
+}
+
+// authenticateClient 校验客户端状态和密钥。
+func (l *OAuthLogic) authenticateClient(ctx context.Context, clientID, secret string) (*model.OAuthClient, error) {
+	client, err := l.clients.GetClient(ctx, clientID)
+	if err != nil || client.Status != model.StatusEnabled {
+		return nil, ErrInvalidClient
+	}
+	if client.SecretHash != "" {
+		sum := sha256.Sum256([]byte(secret))
+		encoded := hex.EncodeToString(sum[:])
+		if subtle.ConstantTimeCompare([]byte(encoded), []byte(client.SecretHash)) != 1 {
+			return nil, ErrInvalidClient
+		}
+	}
+	return client, nil
+}
+
+// Exchange 处理 authorization_code 和 refresh_token。
+func (l *OAuthLogic) Exchange(ctx context.Context, req TokenRequest) (*TokenResult, error) {
+	client, err := l.authenticateClient(ctx, req.ClientID, req.ClientSecret)
+	if err != nil {
+		return nil, err
+	}
+	switch req.GrantType {
+	case "authorization_code":
+		return l.exchangeCode(ctx, client, req)
+	case "refresh_token":
+		return l.refresh(ctx, client, req)
+	default:
+		return nil, ErrInvalidGrantType
+	}
+}
+
+func (l *OAuthLogic) exchangeCode(ctx context.Context, client *model.OAuthClient, req TokenRequest) (*TokenResult, error) {
+	grants, err := l.clients.GetClientGrantTypes(ctx, client.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(grants, "authorization_code") {
+		return nil, ErrInvalidGrantType
+	}
+	codeHash := sha256.Sum256([]byte(req.Code))
+	code, err := l.codes.GetAuthorizationCode(ctx, hex.EncodeToString(codeHash[:]), l.now())
+	if err != nil {
+		return nil, oauth.ErrCodeInvalid
+	}
+	if code.ClientID != client.ClientID || code.RedirectURI != req.RedirectURI {
+		return nil, oauth.ErrCodeInvalid
+	}
+	if code.CodeChallenge != "" {
+		if code.CodeChallengeMethod != "S256" || req.CodeVerifier == "" {
+			return nil, ErrPKCERequired
+		}
+		sum := sha256.Sum256([]byte(req.CodeVerifier))
+		actual := base64.RawURLEncoding.EncodeToString(sum[:])
+		if subtle.ConstantTimeCompare([]byte(actual), []byte(code.CodeChallenge)) != 1 {
+			return nil, ErrPKCERequired
+		}
+	}
+	if err := l.codes.MarkAuthorizationCodeUsed(ctx, code.ID, l.now()); err != nil {
+		return nil, oauth.ErrCodeInvalid
+	}
+	scopes := l.normalizeScopes(code.Scope)
+	return l.issue(ctx, client, code.SubjectType, code.SubjectID, scopes, code.Nonce, code.SessionID, code.CreatedAt.Unix())
+}
+
+func (l *OAuthLogic) refresh(ctx context.Context, client *model.OAuthClient, req TokenRequest) (*TokenResult, error) {
+	grants, err := l.clients.GetClientGrantTypes(ctx, client.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(grants, "refresh_token") {
+		return nil, ErrInvalidGrantType
+	}
+	hash := sha256.Sum256([]byte(req.RefreshToken))
+	old, err := l.tokens.FindRefreshToken(ctx, hex.EncodeToString(hash[:]), l.now())
+	if err != nil {
+		return nil, oauth.ErrTokenInvalid
+	}
+	if old.ClientID != client.ClientID {
+		return nil, oauth.ErrTokenInvalid
+	}
+	scopes := make([]string, 0, len(old.Scopes))
+	for _, item := range old.Scopes {
+		scopes = append(scopes, item.Scope)
+	}
+	nextRaw, nextHash, err := l.newToken()
+	if err != nil {
+		return nil, err
+	}
+	next := &model.OAuthRefreshToken{
+		TokenHash: nextHash, ClientID: old.ClientID, SubjectType: old.SubjectType,
+		SubjectID: old.SubjectID, ExpiresAt: l.now().Add(30 * 24 * time.Hour),
+	}
+	if _, err := l.tokens.RotateRefreshToken(ctx, old.TokenHash, next, scopes, l.now()); err != nil {
+		return nil, oauth.ErrTokenInvalid
+	}
+	result, err := l.issueAccess(ctx, old.ClientID, old.SubjectType, old.SubjectID, scopes)
+	if err != nil {
+		return nil, err
+	}
+	result.RefreshToken = nextRaw
+	if idToken, err := l.idToken(ctx, old.ClientID, old.SubjectType, old.SubjectID, scopes, "", "", 0); err != nil {
+		return nil, err
+	} else {
+		result.IDToken = idToken
+	}
+	return result, nil
+}
+
+func (l *OAuthLogic) issue(ctx context.Context, client *model.OAuthClient, subjectType string, subjectID int64, scopes []string, nonce, sessionID string, authTime int64) (*TokenResult, error) {
+	refreshRaw, refreshHash, err := l.newToken()
+	if err != nil {
+		return nil, err
+	}
+	refresh := &model.OAuthRefreshToken{
+		TokenHash: refreshHash, ClientID: client.ClientID, SubjectType: subjectType,
+		SubjectID: subjectID, FamilyID: refreshHash, ExpiresAt: l.now().Add(30 * 24 * time.Hour),
+	}
+	// 先创建 refresh token，确保刷新链有 family 标识。
+	if err := l.tokens.CreateRefreshToken(ctx, refresh, scopes); err != nil {
+		return nil, err
+	}
+	result, err := l.issueAccess(ctx, client.ClientID, subjectType, subjectID, scopes)
+	if err != nil {
+		return nil, err
+	}
+	result.RefreshToken = refreshRaw
+	if idToken, err := l.idToken(ctx, client.ClientID, subjectType, subjectID, scopes, nonce, sessionID, authTime); err != nil {
+		return nil, err
+	} else {
+		result.IDToken = idToken
+	}
+	return result, nil
+}
+
+func (l *OAuthLogic) issueAccess(ctx context.Context, clientID, subjectType string, subjectID int64, scopes []string) (*TokenResult, error) {
+	raw, hash, err := l.newToken()
+	if err != nil {
+		return nil, err
+	}
+	token := &model.OAuthAccessToken{
+		TokenHash: hash, ClientID: clientID, SubjectType: subjectType,
+		SubjectID: subjectID, ExpiresAt: l.now().Add(time.Hour),
+	}
+	if err := l.tokens.CreateAccessToken(ctx, token, scopes); err != nil {
+		return nil, err
+	}
+	return &TokenResult{
+		AccessToken: raw, TokenType: "Bearer", ExpiresIn: 3600,
+		Scope: strings.Join(scopes, " "),
+	}, nil
+}
+
+// ValidateLogout 校验 OIDC 登出回跳地址。
+func (l *OAuthLogic) ValidateLogout(ctx context.Context, clientID, redirectURI string) error {
+	client, err := l.clients.GetClient(ctx, clientID)
+	if err != nil || client.Status != model.StatusEnabled {
+		return ErrInvalidClient
+	}
+	if redirectURI == "" {
+		return nil
+	}
+	redirects, err := l.clients.GetClientRedirectURIs(ctx, clientID)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(redirects, redirectURI) {
+		return ErrInvalidRedirectURI
+	}
+	return nil
+}
+
+// IntrospectResult 是 OAuth2 token introspection 响应。
+type IntrospectResult struct {
+	Active    bool   `json:"active"`
+	ClientID  string `json:"client_id,omitempty"`
+	Subject   string `json:"sub,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+	TokenType string `json:"token_type,omitempty"`
+	Exp       int64  `json:"exp,omitempty"`
+	Iat       int64  `json:"iat,omitempty"`
+}
+
+// Introspect 校验客户端并返回令牌状态。
+func (l *OAuthLogic) Introspect(ctx context.Context, rawToken, clientID, clientSecret string) (*IntrospectResult, error) {
+	client, err := l.authenticateClient(ctx, clientID, clientSecret)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256([]byte(rawToken))
+	sum := hex.EncodeToString(hash[:])
+	if token, err := l.tokens.FindAccessToken(ctx, sum, l.now()); err == nil && token.ClientID == client.ClientID {
+		scopes := make([]string, 0, len(token.Scopes))
+		for _, item := range token.Scopes {
+			scopes = append(scopes, item.Scope)
+		}
+		return &IntrospectResult{
+			Active: true, ClientID: token.ClientID, Subject: token.SubjectType + ":" + fmt.Sprint(token.SubjectID),
+			Scope: strings.Join(scopes, " "), TokenType: "Bearer",
+			Exp: token.ExpiresAt.Unix(), Iat: token.CreatedAt.Unix(),
+		}, nil
+	}
+	if token, err := l.tokens.FindRefreshToken(ctx, sum, l.now()); err == nil && token.ClientID == client.ClientID {
+		scopes := make([]string, 0, len(token.Scopes))
+		for _, item := range token.Scopes {
+			scopes = append(scopes, item.Scope)
+		}
+		return &IntrospectResult{
+			Active: true, ClientID: token.ClientID, Subject: token.SubjectType + ":" + fmt.Sprint(token.SubjectID),
+			Scope: strings.Join(scopes, " "), TokenType: "refresh_token",
+			Exp: token.ExpiresAt.Unix(), Iat: token.CreatedAt.Unix(),
+		}, nil
+	}
+	return &IntrospectResult{Active: false}, nil
+}
+
+// idToken 在 openid scope 下签发 OIDC id_token。
+func (l *OAuthLogic) idToken(ctx context.Context, clientID, subjectType string, subjectID int64, scopes []string, nonce, sessionID string, authTime int64) (string, error) {
+	if !slices.Contains(scopes, "openid") {
+		return "", nil
+	}
+	if l.signer == nil {
+		return "", ErrOIDCUnavailable
+	}
+	claims := map[string]any{
+		"iss": l.signer.Issuer(), "sub": subjectType + ":" + fmt.Sprint(subjectID),
+		"aud": clientID, "iat": l.now().Unix(), "exp": l.now().Add(time.Hour).Unix(),
+	}
+	if nonce != "" {
+		claims["nonce"] = nonce
+	}
+	if sessionID != "" {
+		claims["sid"] = sessionID
+	}
+	if authTime > 0 {
+		claims["auth_time"] = authTime
+	}
+	var username, nickname, email, phone string
+	switch subjectType {
+	case model.OAuthSubjectAccount:
+		var account model.Account
+		if err := l.db.WithContext(ctx).Select("id", "username", "nickname", "email").First(&account, subjectID).Error; err != nil {
+			return "", oauth.ErrTokenInvalid
+		}
+		username, nickname, email = account.Username, account.Nickname, account.Email
+	case model.OAuthSubjectUser:
+		var user model.User
+		if err := l.db.WithContext(ctx).Select("id", "username", "nickname", "email", "phone").First(&user, subjectID).Error; err != nil {
+			return "", oauth.ErrTokenInvalid
+		}
+		username, nickname, email, phone = user.Username, user.Nickname, user.Email, user.Phone
+	default:
+		return "", oauth.ErrTokenInvalid
+	}
+	for _, claim := range permission.OAuthClaimsFor(subjectType, scopes) {
+		switch claim.Source {
+		case permission.OAuthClaimSourceUsername:
+			claims[claim.Claim] = username
+		case permission.OAuthClaimSourceNickname:
+			claims[claim.Claim] = nickname
+		case permission.OAuthClaimSourceEmail:
+			claims[claim.Claim] = email
+			claims["email_verified"] = false
+		case permission.OAuthClaimSourcePhone:
+			claims[claim.Claim] = phone
+		}
+	}
+	return l.signer.Sign(claims)
+}
+
+// UserInfo 是 OAuth2 userinfo 返回。
+type UserInfo struct {
+	Subject       string
+	Username      string
+	Nickname      string
+	Email         string
+	Phone         string
+	EmailGranted  bool
+	EmailVerified bool
+}
+
+// UserInfo 根据访问令牌返回主体信息。
+func (l *OAuthLogic) UserInfo(ctx context.Context, rawToken string) (*UserInfo, error) {
+	hash := sha256.Sum256([]byte(rawToken))
+	token, err := l.tokens.FindAccessToken(ctx, hex.EncodeToString(hash[:]), l.now())
+	if err != nil {
+		return nil, oauth.ErrTokenInvalid
+	}
+	info := &UserInfo{Subject: token.SubjectType + ":" + fmt.Sprint(token.SubjectID)}
+	scopeValues := make([]string, 0, len(token.Scopes))
+	for _, item := range token.Scopes {
+		scopeValues = append(scopeValues, item.Scope)
+	}
+	var username, nickname, email, phone string
+	switch token.SubjectType {
+	case model.OAuthSubjectAccount:
+		var account model.Account
+		if err := l.db.WithContext(ctx).Select("id", "username", "nickname", "email").First(&account, token.SubjectID).Error; err != nil {
+			return nil, oauth.ErrTokenInvalid
+		}
+		username, nickname, email = account.Username, account.Nickname, account.Email
+	case model.OAuthSubjectUser:
+		var user model.User
+		if err := l.db.WithContext(ctx).Select("id", "username", "nickname", "email", "phone").First(&user, token.SubjectID).Error; err != nil {
+			return nil, oauth.ErrTokenInvalid
+		}
+		username, nickname, email, phone = user.Username, user.Nickname, user.Email, user.Phone
+	default:
+		return nil, oauth.ErrTokenInvalid
+	}
+	for _, claim := range permission.OAuthClaimsFor(token.SubjectType, scopeValues) {
+		switch claim.Claim {
+		case "preferred_username":
+			info.Username = username
+		case "name":
+			info.Nickname = nickname
+		case "email":
+			info.Email = email
+			info.EmailGranted = true
+		case "phone_number":
+			info.Phone = phone
+		}
+	}
+	return info, nil
+}
+
+// Revoke 撤销属于指定客户端的访问令牌或刷新令牌。
+func (l *OAuthLogic) Revoke(ctx context.Context, rawToken, clientID, clientSecret string) error {
+	client, err := l.authenticateClient(ctx, clientID, clientSecret)
+	if err != nil {
+		return err
+	}
+	hash := sha256.Sum256([]byte(rawToken))
+	sum := hex.EncodeToString(hash[:])
+	now := l.now()
+	var access model.OAuthAccessToken
+	if err := l.db.WithContext(ctx).Where("token_hash = ?", sum).First(&access).Error; err == nil {
+		if access.ClientID != client.ClientID {
+			return ErrInvalidClient
+		}
+		return l.tokens.RevokeAccessToken(ctx, sum, now)
+	}
+	var refresh model.OAuthRefreshToken
+	if err := l.db.WithContext(ctx).Where("token_hash = ?", sum).First(&refresh).Error; err == nil {
+		if refresh.ClientID != client.ClientID {
+			return ErrInvalidClient
+		}
+		return l.tokens.RevokeRefreshToken(ctx, sum, now)
+	}
+	return nil
+}
