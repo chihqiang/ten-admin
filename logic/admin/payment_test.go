@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,6 +101,40 @@ func TestRefundRejectsOverAmount(t *testing.T) {
 		IntentID: intent.ID, Amount: 10, Reason: "缺少请求号",
 	})
 	assert.ErrorIs(t, err, commonlogic.ErrInvalidBiz)
+}
+
+// TestRefundConcurrentKeepsAggregateConsistent 验证并发退款不会丢失更新：
+// 无论有多少笔成功，退款记录之和必须等于支付意图的累计退款额，且不超过应收金额。
+func TestRefundConcurrentKeepsAggregateConsistent(t *testing.T) {
+	db := paymentTestDB(t)
+	service := paymentTestService(db)
+	intent := seedPaidIntent(t, db, "race_biz", 21, 100)
+
+	const workers = 10
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			// SQLite 并发写可能返回 busy，这里只关心成功的那些是否保持一致。
+			_, _ = service.RecordRefund(context.Background(), PaymentRefundRequest{
+				IntentID: intent.ID, Amount: 10, Reason: "并发退款",
+				RequestID: fmt.Sprintf("race-%d", index),
+			})
+		}(i)
+	}
+	wg.Wait()
+
+	var updated model.PaymentIntent
+	require.NoError(t, db.First(&updated, intent.ID).Error)
+	assert.LessOrEqual(t, updated.RefundedAmount, updated.Amount, "累计退款不能超过应收金额")
+
+	var sum int64
+	require.NoError(t, db.Model(&model.PaymentRefund{}).
+		Where("intent_id = ?", intent.ID).
+		Select("COALESCE(SUM(amount), 0)").
+		Row().Scan(&sum))
+	assert.Equal(t, sum, updated.RefundedAmount, "退款记录金额之和必须等于支付意图累计退款额")
 }
 
 func TestPaymentAdminQueries(t *testing.T) {

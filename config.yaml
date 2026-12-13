@@ -1,3 +1,6 @@
+# 本地开发配置：带可直接运行的默认值，`go run .` 无需额外环境变量。
+# 准上线/生产请使用 deploy/conf/config.yaml（通过环境变量注入密钥与口令）。
+
 # 服务名：填充日志的 app 字段与链路追踪的服务名
 name: ten-admin
 
@@ -37,7 +40,7 @@ db:
   # host: 127.0.0.1
   # port: 3306
   # username: root
-  # password: ${DB_PASSWORD}
+  # password: 直接填写密码（本地开发）
   # database: ten_admin
   # dsn: root:secret@tcp(127.0.0.1:3306)/ten_admin?charset=utf8mb4&parseTime=true
 
@@ -48,7 +51,7 @@ task:
   maxRunsPerTask: 1000
 
 jwt:
-  # 生产环境务必通过环境变量注入：${JWT_SECRET}
+  # 本地开发默认密钥；生产环境必须更换（deploy/conf/config.yaml 通过 JWT_SECRET 注入）。
   secret: dev-only-change-me-please-32bytes
   # 本地开发允许示例密钥；生产环境必须更换 secret 并把此项设为 false。
   allowInsecureSecret: true
@@ -62,11 +65,12 @@ authz:
   cacheTTL: 5m
 
 admin:
-  # 仅在用户表为空时创建，之后修改无效
+  # 本地开发默认账号；仅在账号表为空时创建，之后修改无效。
   username: admin
+  # 本地开发默认口令；生产环境必须通过 ADMIN_PASSWORD 设置强口令。
   password: admin123
-  # 首次登录后不强制修改密码
-  mustChangePassword: false
+  # 首次登录后强制修改密码；本地想跳过可设为 false。
+  mustChangePassword: true
 
 # 跨域（前后端分离必配）。enabled 为 false 时不写任何 CORS 响应头。
 cors:
@@ -84,8 +88,10 @@ security:
   # 可信反向代理的 IP 或 CIDR。只有来自这些地址的请求才会读取
   # X-Forwarded-For / X-Real-IP，用于登录限流与审计；直连或不可信来源
   # 一律使用 TCP 对端 IP，防止伪造请求头绕过限流。
-  # 示例：["127.0.0.1", "10.0.0.0/8"]
-  trustedProxies: []
+  # 开发环境 Next 代理在本机，因此信任回环地址。
+  # 生产环境请替换为实际反向代理的地址或网段。
+  trustedProxies:
+    - 127.0.0.1
   login:
     # 连续失败多少次后锁定账号，0 表示不锁定
     maxFailures: 5
@@ -159,7 +165,7 @@ storage:
 
 # 通用支付。
 payment:
-  # 支付 token 独立密钥；生产环境务必更换。
+  # 本地开发默认密钥；生产环境必须通过 PAYMENT_TOKEN_SECRET 更换。
   tokenSecret: "dev-payment-token-secret-change-me"
   tokenTTL: 30m
   intentTTL: 30m

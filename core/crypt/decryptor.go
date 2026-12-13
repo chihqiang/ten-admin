@@ -122,7 +122,7 @@ func (s *Decryptor) Decrypt(ctx context.Context, raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, &Error{Code: CodeDecryptFailed, Message: "请求解密失败"}
 	}
-	plain, err := gcm.Open(nil, iv, data, nil)
+	plain, err := gcm.Open(nil, iv, data, envelope.AAD())
 	if err != nil {
 		return nil, &Error{Code: CodeDecryptFailed, Message: "请求解密失败"}
 	}

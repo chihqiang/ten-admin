@@ -165,12 +165,17 @@ func (h *PasskeyHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 // ResetAccount 处理 DELETE /api/v1/accounts/{id}/passkeys。
 func (h *PasskeyHandler) ResetAccount(w http.ResponseWriter, r *http.Request) {
+	operatorID, ok := authz.UID(r.Context())
+	if !ok {
+		_ = rest.ErrorJSONCtx(r.Context(), w, rest.ErrUnauthorized)
+		return
+	}
 	id, err := strconv.ParseInt(rest.PathParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
 		_ = rest.ErrorJSONCtx(r.Context(), w, logicadmin.ErrPasskeyNotFound)
 		return
 	}
-	count, err := h.logic.ResetForAccount(r.Context(), id)
+	count, err := h.logic.ResetForAccount(r.Context(), operatorID, id)
 	if err != nil {
 		_ = rest.ErrorJSONCtx(r.Context(), w, err)
 		return

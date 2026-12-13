@@ -1,4 +1,4 @@
-package user
+package common
 
 import (
 	"bytes"
@@ -20,7 +20,6 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"chihqiang/ten-admin/core/kit"
-	commonlogic "chihqiang/ten-admin/logic/common"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
@@ -34,9 +33,10 @@ var (
 	ErrImageInvalid = rest.NewStatusError(http.StatusBadRequest, "图片格式无效")
 )
 
-// AttachmentLogic 负责附件上传、去重和记录落库。
-type AttachmentLogic struct {
-	shared  *commonlogic.AttachmentLogic
+// AttachmentUploadLogic 负责附件上传、去重和记录落库。后台账号与 C 端用户
+// 共用同一套上传管线，上传人类型由调用方传入。
+type AttachmentUploadLogic struct {
+	shared  *AttachmentLogic
 	store   tenstorage.Storage
 	driver  string
 	bucket  string
@@ -44,14 +44,15 @@ type AttachmentLogic struct {
 	allowed map[string]string // MIME -> 扩展名
 }
 
-// NewAttachmentLogic 创建用户附件上传逻辑。配置中的 allowedTypes 为空时默认允许常见图片类型。
-func NewAttachmentLogic(core *svc.ServiceContext) *AttachmentLogic {
+// NewAttachmentUploadLogic 创建附件上传逻辑。配置中的 allowedTypes 为空时
+// 默认允许常见图片类型。
+func NewAttachmentUploadLogic(core *svc.ServiceContext) *AttachmentUploadLogic {
 	maxSize := core.Config.Storage.MaxSize
 	if maxSize <= 0 {
 		maxSize = 5 << 20
 	}
-	return &AttachmentLogic{
-		shared:  commonlogic.NewAttachmentLogic(core),
+	return &AttachmentUploadLogic{
+		shared:  NewAttachmentLogic(core),
 		store:   core.Storage,
 		driver:  string(core.Config.Storage.Driver),
 		bucket:  core.Config.Storage.BucketName(),
@@ -61,10 +62,10 @@ func NewAttachmentLogic(core *svc.ServiceContext) *AttachmentLogic {
 }
 
 // MaxSize 返回单次上传允许的最大字节数。
-func (l *AttachmentLogic) MaxSize() int64 { return l.maxSize }
+func (l *AttachmentUploadLogic) MaxSize() int64 { return l.maxSize }
 
 // Upload 校验图片内容，命中秒传时复用存储对象，否则写入存储并落库。
-func (l *AttachmentLogic) Upload(ctx context.Context, data []byte, filename string, uploaderType int8, uploaderID int64, uploaderName string) (*model.Attachment, error) {
+func (l *AttachmentUploadLogic) Upload(ctx context.Context, data []byte, filename string, uploaderType int8, uploaderID int64, uploaderName string) (*model.Attachment, error) {
 	if l.store == nil {
 		return nil, rest.ErrServerUnavailable
 	}

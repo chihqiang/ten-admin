@@ -1,3 +1,6 @@
+# 准上线配置：所有可变值通过环境变量注入，不提供可用的默认密钥或口令。
+# 本地开发请使用根目录的 config.yaml（带可直接运行的默认值）。
+
 # 服务名：填充日志的 app 字段与链路追踪的服务名
 name: ${APP_NAME:-ten-admin}
 
@@ -66,8 +69,8 @@ authz:
 admin:
   # 仅在用户表为空时创建，之后修改无效
   username: ${ADMIN_USERNAME:-admin}
-  # 首次启动必须通过 ADMIN_PASSWORD 设置初始密码。
-  password: ${ADMIN_PASSWORD:-admin123}
+  # 首次启动必须通过 ADMIN_PASSWORD 设置初始密码，未设置时启动会失败并提示。
+  password: ${ADMIN_PASSWORD:-}
   # 首次登录后必须先修改密码
   mustChangePassword: true
 
@@ -87,8 +90,10 @@ security:
   # 可信反向代理的 IP 或 CIDR。只有来自这些地址的请求才会读取
   # X-Forwarded-For / X-Real-IP，用于登录限流与审计；直连或不可信来源
   # 一律使用 TCP 对端 IP，防止伪造请求头绕过限流。
-  # 示例：["127.0.0.1", "10.0.0.0/8"]
-  trustedProxies: []
+  # 一体化镜像内 nginx 与后端同机，固定为回环地址；若改用独立网关，
+  # 必须替换为网关的实际地址或网段。
+  trustedProxies:
+    - 127.0.0.1
   login:
     # 连续失败多少次后锁定账号，0 表示不锁定
     maxFailures: 5

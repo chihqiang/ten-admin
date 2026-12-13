@@ -64,37 +64,37 @@ func (r *Router) registerAttachmentUploads() {
 
 // Handlers 是路由共享的 Handler 和核心依赖。
 type Handlers struct {
-	Core                   *svc.ServiceContext
-	AuthHandler            *adminhandler.AuthHandler
-	SiteHandler            *commonhandler.SiteHandler
-	OAuthHandler           *commonhandler.OAuthHandler
-	OAuthClientHandler     *adminhandler.OAuthClientHandler
-	OAuthGrantHandler      *adminhandler.OAuthGrantHandler
-	AccountHandler         *adminhandler.AccountHandler
-	UserHandler            *adminhandler.UserHandler
-	UserAssetHandler       *adminhandler.UserAssetHandler
-	MyUserAssetHandler     *userhandler.UserAssetHandler
-	UserAuthHandler        *userhandler.UserAuthHandler
-	UserSessionHandler     *adminhandler.UserSessionHandler
-	RoleHandler            *adminhandler.RoleHandler
-	MenuHandler            *adminhandler.MenuHandler
-	DeptHandler            *adminhandler.DeptHandler
-	RegionHandler          *adminhandler.RegionHandler
-	UserRegionHandler      *userhandler.RegionHandler
-	ChannelHandler         *adminhandler.ChannelHandler
-	UserAddressHandler     *userhandler.UserAddressHandler
-	AuditHandler           *adminhandler.AuditHandler
-	AccountSessionHandler  *adminhandler.AccountSessionHandler
-	AttachmentHandler      *commonhandler.AttachmentHandler
-	AdminAttachmentHandler *adminhandler.AttachmentHandler
-	UserAttachmentHandler  *userhandler.AttachmentHandler
-	TaskHandler            *adminhandler.TaskHandler
-	DashboardHandler       *adminhandler.DashboardHandler
-	PaymentHandler         *adminhandler.PaymentHandler
-	UserPaymentHandler     *userhandler.PaymentHandler
-	PasskeyHandler         *adminhandler.PasskeyHandler
-	CheckinHandler         *adminhandler.CheckinHandler
-	UserCheckinHandler     *userhandler.CheckinHandler
+	Core                    *svc.ServiceContext
+	AuthHandler             *adminhandler.AuthHandler
+	SiteHandler             *commonhandler.SiteHandler
+	OAuthHandler            *commonhandler.OAuthHandler
+	OAuthClientHandler      *adminhandler.OAuthClientHandler
+	OAuthGrantHandler       *adminhandler.OAuthGrantHandler
+	AccountHandler          *adminhandler.AccountHandler
+	UserHandler             *adminhandler.UserHandler
+	UserAssetHandler        *adminhandler.UserAssetHandler
+	MyUserAssetHandler      *userhandler.UserAssetHandler
+	UserAuthHandler         *userhandler.UserAuthHandler
+	UserSessionHandler      *adminhandler.UserSessionHandler
+	RoleHandler             *adminhandler.RoleHandler
+	MenuHandler             *adminhandler.MenuHandler
+	DeptHandler             *adminhandler.DeptHandler
+	RegionHandler           *adminhandler.RegionHandler
+	UserRegionHandler       *userhandler.RegionHandler
+	ChannelHandler          *adminhandler.ChannelHandler
+	UserAddressHandler      *userhandler.UserAddressHandler
+	AuditHandler            *adminhandler.AuditHandler
+	AccountSessionHandler   *adminhandler.AccountSessionHandler
+	AttachmentHandler       *commonhandler.AttachmentHandler
+	AdminAttachmentHandler  *adminhandler.AttachmentHandler
+	AttachmentUploadHandler *commonhandler.AttachmentUploadHandler
+	TaskHandler             *adminhandler.TaskHandler
+	DashboardHandler        *adminhandler.DashboardHandler
+	PaymentHandler          *adminhandler.PaymentHandler
+	UserPaymentHandler      *userhandler.PaymentHandler
+	PasskeyHandler          *adminhandler.PasskeyHandler
+	CheckinHandler          *adminhandler.CheckinHandler
+	UserCheckinHandler      *userhandler.CheckinHandler
 }
 
 // NewHandlers 创建路由共享的 Handler。
@@ -103,7 +103,7 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 
 	attachment := commonlogic.NewAttachmentLogic(core)
 	adminAttachment := adminlogic.NewAttachmentLogic(core)
-	userAttachment := userlogic.NewAttachmentLogic(core)
+	attachmentUpload := commonlogic.NewAttachmentUploadLogic(core)
 	audit := adminlogic.NewAuditLogic(core)
 	auth := adminlogic.NewAuthLogic(core)
 	passkey, err := adminlogic.NewPasskeyLogic(core)
@@ -155,7 +155,7 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 	accountSessionHandler := adminhandler.NewAccountSessionHandler(core.AccountSession, core.Authz)
 	attachmentHandler := commonhandler.NewAttachmentHandler(attachment, core.Storage, cfg.Storage)
 	adminAttachmentHandler := adminhandler.NewAttachmentHandler(adminAttachment)
-	userAttachmentHandler := userhandler.NewAttachmentHandler(userAttachment)
+	attachmentUploadHandler := commonhandler.NewAttachmentUploadHandler(attachmentUpload)
 	taskHandler := adminhandler.NewTaskHandler(taskLogic)
 	dashboardHandler := adminhandler.NewDashboardHandler(dashboard)
 	passkeyHandler := adminhandler.NewPasskeyHandler(passkey, core.IPResolver)
@@ -174,7 +174,7 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 		ChannelHandler:     channelHandler,
 		UserAddressHandler: userAddressHandler, AuditHandler: auditHandler,
 		AccountSessionHandler: accountSessionHandler, AttachmentHandler: attachmentHandler,
-		AdminAttachmentHandler: adminAttachmentHandler, UserAttachmentHandler: userAttachmentHandler,
+		AdminAttachmentHandler: adminAttachmentHandler, AttachmentUploadHandler: attachmentUploadHandler,
 		TaskHandler: taskHandler, DashboardHandler: dashboardHandler,
 		PaymentHandler: adminPaymentHandler, UserPaymentHandler: userPaymentHandler,
 		PasskeyHandler: passkeyHandler, CheckinHandler: checkinHandler, UserCheckinHandler: userCheckinHandler,

@@ -397,7 +397,7 @@ func (r *AdminRoutes) registerOps() {
 func (r *AdminRoutes) registerPayments() {
 	api, sc := r.api, r.handlers
 	payments := api.Group("/payments")
-	payments.Use(middleware.AccountSessionMiddlewares(sc.Core)...)
+	payments.Use(middleware.AccountMiddlewares(sc.Core)...)
 	payments.AddRoute(rest.Route{Method: http.MethodGet, Path: "/intents", Handler: sc.PaymentHandler.Intents},
 		rest.WithRouteMiddleware(middleware.Permission(sc.Core, permission.PaymentIntentList)))
 	payments.AddRoute(rest.Route{Method: http.MethodGet, Path: "/intents/{id}", Handler: sc.PaymentHandler.IntentDetail},

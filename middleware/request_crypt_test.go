@@ -46,12 +46,13 @@ func envelope(t *testing.T, publicKey *rsa.PublicKey, plain []byte, nonce string
 	require.NoError(t, err)
 	gcm, err := cipher.NewGCM(block)
 	require.NoError(t, err)
-	sealed := gcm.Seal(nil, iv, plain, nil)
-	raw, err := json.Marshal(crypt.Envelope{
+	item := crypt.Envelope{
 		KID: "k1", EncKey: base64.StdEncoding.EncodeToString(encKey),
-		IV: base64.StdEncoding.EncodeToString(iv), Data: base64.StdEncoding.EncodeToString(sealed),
-		TS: time.Now().Unix(), Nonce: nonce,
-	})
+		IV: base64.StdEncoding.EncodeToString(iv), TS: time.Now().Unix(), Nonce: nonce,
+	}
+	sealed := gcm.Seal(nil, iv, plain, item.AAD())
+	item.Data = base64.StdEncoding.EncodeToString(sealed)
+	raw, err := json.Marshal(item)
 	require.NoError(t, err)
 	return raw
 }

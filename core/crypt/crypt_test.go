@@ -37,12 +37,13 @@ func encryptForTest(publicKey *rsa.PublicKey, plain []byte, kid string, ts int64
 	if err != nil {
 		return nil, err
 	}
-	sealed := gcm.Seal(nil, iv, plain, nil)
-	return json.Marshal(Envelope{
+	envelope := Envelope{
 		KID: kid, EncKey: base64.StdEncoding.EncodeToString(encKey),
-		IV: base64.StdEncoding.EncodeToString(iv), Data: base64.StdEncoding.EncodeToString(sealed),
-		TS: ts, Nonce: nonce,
-	})
+		IV: base64.StdEncoding.EncodeToString(iv), TS: ts, Nonce: nonce,
+	}
+	sealed := gcm.Seal(nil, iv, plain, envelope.AAD())
+	envelope.Data = base64.StdEncoding.EncodeToString(sealed)
+	return json.Marshal(envelope)
 }
 
 func testDecryptor(t *testing.T) (*Decryptor, *rsa.PrivateKey) {
@@ -95,6 +96,38 @@ func TestRejectTamperedData(t *testing.T) {
 	var envelope Envelope
 	require.NoError(t, json.Unmarshal(raw, &envelope))
 	envelope.Data = envelope.Data[:len(envelope.Data)-1] + "A"
+	raw, err = json.Marshal(envelope)
+	require.NoError(t, err)
+
+	_, err = decryptor.Decrypt(context.Background(), raw)
+	assert.Equal(t, CodeDecryptFailed, err.(*Error).Code)
+}
+
+// TestRejectTamperedTimestamp 验证改写 ts 会让 AAD 认证失败，即使时间戳仍在窗口内。
+func TestRejectTamperedTimestamp(t *testing.T) {
+	decryptor, key := testDecryptor(t)
+	raw, err := encryptForTest(&key.PublicKey, []byte(`{}`), "k1", time.Now().Unix(), "nonce-ts")
+	require.NoError(t, err)
+
+	var envelope Envelope
+	require.NoError(t, json.Unmarshal(raw, &envelope))
+	envelope.TS++
+	raw, err = json.Marshal(envelope)
+	require.NoError(t, err)
+
+	_, err = decryptor.Decrypt(context.Background(), raw)
+	assert.Equal(t, CodeDecryptFailed, err.(*Error).Code)
+}
+
+// TestRejectTamperedNonce 验证改写 nonce 无法绕过重放防护：密文与 AAD 不再匹配。
+func TestRejectTamperedNonce(t *testing.T) {
+	decryptor, key := testDecryptor(t)
+	raw, err := encryptForTest(&key.PublicKey, []byte(`{}`), "k1", time.Now().Unix(), "nonce-original")
+	require.NoError(t, err)
+
+	var envelope Envelope
+	require.NoError(t, json.Unmarshal(raw, &envelope))
+	envelope.Nonce = "nonce-rewritten"
 	raw, err = json.Marshal(envelope)
 	require.NoError(t, err)
 

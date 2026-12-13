@@ -68,13 +68,17 @@ AES-256-GCM
 | `ts` | Unix 秒级时间戳 |
 | `nonce` | 一次性随机字符串 |
 
+`kid`、`ts`、`nonce` 位于密文之外，必须作为 AES-GCM 的附加认证数据（AAD）参与认证，
+拼接格式固定为 `kid + "|" + ts + "|" + nonce`。否则截获信封的人可以改写时间戳和
+nonce 后重放同一份密文，时间戳校验与 nonce 防重放都会失效。
+
 客户端：
 
 ```text
 生成 32 字节 AES 密钥
 生成 12 字节 IV
-JSON 序列化业务参数
-AES-GCM 加密
+生成 ts 与 nonce
+以 kid|ts|nonce 作为 AAD，AES-GCM 加密业务参数
 RSA-OAEP 加密 AES 密钥
 Base64 编码
 组装信封
@@ -90,7 +94,7 @@ Base64 编码
 校验 ts
 登记 nonce
 RSA-OAEP 解出 AES 密钥
-AES-GCM 解密
+以同一 kid|ts|nonce 作为 AAD 执行 AES-GCM 解密
 替换 r.Body
 调用原 Handler
 ```

@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/chihqiang/ten-go/core/orm"
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/httpx"
@@ -15,6 +17,9 @@ import (
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
+
+// errRefundDuplicate 表示同一 request_id 的退款已被并发写入，需要在事务外回查。
+var errRefundDuplicate = errors.New("payment: 退款请求号重复")
 
 // PaymentRefundRequest 是记录退款的入参。
 type PaymentRefundRequest struct {
@@ -236,19 +241,56 @@ func (s *PaymentLogic) RecordRefund(ctx context.Context, req PaymentRefundReques
 			OperatorType: req.OperatorType, OperatorID: req.OperatorID, SucceededAt: &now,
 		}
 		if err := tx.Create(&refund).Error; err != nil {
+			// 并发提交同一请求号时唯一索引会拦住后到的写入；在事务外回查已有记录，
+			// 让幂等语义对调用方保持一致。
+			if orm.IsDuplicatedKey(err) {
+				return errRefundDuplicate
+			}
 			return err
 		}
 
-		refunded := intent.RefundedAmount + req.Amount
-		status := model.PaymentIntentPartiallyRefunded
-		if refunded >= intent.Amount {
-			status = model.PaymentIntentRefunded
-			refunded = intent.Amount
+		// 汇总字段使用带条件的原子自增，避免并发退款读-改-写导致丢失更新或超退。
+		// status 赋值放在 refunded_amount 之前：MySQL 单表 UPDATE 从左到右求值，
+		// 这样 CASE 读到的是自增前的金额；PostgreSQL/SQLite 两个表达式都读旧值。
+		result := tx.Exec(
+			"UPDATE "+model.TablePaymentIntents+
+				" SET status = CASE WHEN refunded_amount + ? >= amount THEN ? ELSE ? END,"+
+				" refunded_amount = refunded_amount + ?, updated_at = ?"+
+				" WHERE id = ? AND status IN (?, ?, ?) AND refunded_amount + ? <= amount",
+			req.Amount, model.PaymentIntentRefunded, model.PaymentIntentPartiallyRefunded,
+			req.Amount, now, intent.ID,
+			model.PaymentIntentPaid, model.PaymentIntentPartiallyRefunded, model.PaymentIntentRefunded,
+			req.Amount,
+		)
+		if result.Error != nil {
+			return result.Error
 		}
-		return tx.Model(&model.PaymentIntent{}).Where("id = ?", intent.ID).
-			Updates(map[string]any{"refunded_amount": refunded, "status": status}).Error
+		if result.RowsAffected == 0 {
+			// 行被并发改动：回读一次，区分“已不可退款”和“金额越界”。
+			var current model.PaymentIntent
+			if err := tx.Select("id", "status").First(&current, req.IntentID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return commonlogic.ErrIntentNotFound
+				}
+				return err
+			}
+			switch current.Status {
+			case model.PaymentIntentPaid, model.PaymentIntentPartiallyRefunded, model.PaymentIntentRefunded:
+				return commonlogic.ErrInvalidAmount
+			default:
+				return commonlogic.ErrIntentNotPayable
+			}
+		}
+		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errRefundDuplicate) {
+			var existing model.PaymentRefund
+			if findErr := s.db.WithContext(ctx).
+				Where("request_id = ?", req.RequestID).First(&existing).Error; findErr == nil {
+				return &existing, nil
+			}
+		}
 		return nil, fmt.Errorf("payment: 记录退款失败: %w", err)
 	}
 	return &refund, nil

@@ -267,17 +267,28 @@ export class TenClient {
     const symmetricKey = await crypto.subtle.importKey(
       "raw", aesKey, { name: "AES-GCM" }, false, ["encrypt"],
     );
+    const ts = Math.floor(Date.now() / 1000);
+    const nonce = Array.from(
+      crypto.getRandomValues(new Uint8Array(16)),
+      (value) => value.toString(16).padStart(2, "0"),
+    ).join("");
+    // kid/ts/nonce 是密文之外的字段，必须作为 AAD 参与认证，与服务端
+    // Envelope.AAD() 的格式保持一致，否则它们可被改写后重放。
+    const additionalData = new TextEncoder().encode(`${key.kid}|${ts}|${nonce}`);
     const plain = new TextEncoder().encode(JSON.stringify(payload));
-    const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, symmetricKey, plain);
+    const data = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData },
+      symmetricKey,
+      plain,
+    );
     const encKey = await crypto.subtle.encrypt({ name: "RSA-OAEP" }, publicKey, aesKey);
-    const nonce = crypto.getRandomValues(new Uint8Array(16));
     return {
       kid: key.kid,
       encKey: this.toBase64(encKey),
       iv: this.toBase64(iv),
       data: this.toBase64(data),
-      ts: Math.floor(Date.now() / 1000),
-      nonce: Array.from(nonce, (value) => value.toString(16).padStart(2, "0")).join(""),
+      ts,
+      nonce,
     };
   }
 

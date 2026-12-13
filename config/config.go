@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/chihqiang/ten-go/core/orm"
@@ -54,10 +55,28 @@ var (
 	ErrInvalidPasskeyTTL = errors.New("config: security.passkey.challengeTTL 必须为正数")
 	// ErrInvalidPasskeyUV 表示 Passkey 用户验证策略非法。
 	ErrInvalidPasskeyUV = errors.New("config: security.passkey.userVerification 必须是 required、preferred 或 discouraged")
+	// ErrWeakAdminPassword 表示生产环境的引导管理员密码过短或仍为示例弱口令。
+	ErrWeakAdminPassword = errors.New("config: 生产环境 admin.password 不能使用示例弱口令且至少 8 位，请通过 ADMIN_PASSWORD 设置")
 )
 
 // InsecureJWTSecret 是示例配置中的开发密钥，生产环境不得使用。
 const InsecureJWTSecret = "dev-only-change-me-please-32bytes"
+
+// DefaultPaymentTokenSecret 是支付 token 的开发默认密钥，生产环境必须更换。
+const DefaultPaymentTokenSecret = "dev-payment-token-secret-change-me"
+
+// weakAdminPasswords 是禁止作为引导管理员密码的常见弱口令。
+var weakAdminPasswords = map[string]struct{}{
+	"admin123":    {},
+	"admin@123":   {},
+	"password":    {},
+	"password123": {},
+	"12345678":    {},
+	"123456789":   {},
+	"changeme":    {},
+	"change-me":   {},
+	"admin":       {},
+}
 
 // Config 是服务配置。内嵌 rest.Config，因此 host、port、logger、middlewares、
 // health 等服务器配置直接写在配置文件顶层，可直接传给 NewServer。
@@ -127,8 +146,9 @@ type Authz struct {
 type Admin struct {
 	// Username 是引导账号的账号名，默认 admin。
 	Username string `json:",default=admin"`
-	// Password 是引导账号的密码，仅在账号不存在时使用，之后修改无效。
-	Password string `json:",default=admin123"`
+	// Password 没有默认值：首次启动必须通过 ADMIN_PASSWORD 显式设置，
+	// 避免示例口令直接成为超级管理员密码。
+	Password string `json:",optional"`
 	// MustChangePassword 让引导账号首次登录后必须先修改密码。
 	MustChangePassword bool `json:",default=true"`
 }
@@ -296,6 +316,19 @@ func (c Config) Validate() error {
 	}
 	if c.JWT.Expire <= 0 {
 		return ErrInvalidJWTExpire
+	}
+	// 空密码表示库中已有账号、本次启动不会创建引导管理员，交给 seed 判断。
+	// 过短口令始终拒绝；示例弱口令只在关闭开发模式（allowInsecureSecret=false）
+	// 时拒绝，保证本地 config.yaml 的默认账号开箱可用。
+	if c.Admin.Password != "" {
+		if len(c.Admin.Password) < 8 {
+			return ErrWeakAdminPassword
+		}
+		if !c.JWT.AllowInsecureSecret {
+			if _, weak := weakAdminPasswords[strings.ToLower(strings.TrimSpace(c.Admin.Password))]; weak {
+				return ErrWeakAdminPassword
+			}
+		}
 	}
 	if err := oidc.ValidateConfig(c.Security.OIDC); err != nil {
 		return err

@@ -1,4 +1,4 @@
-package user
+package common
 
 import (
 	"errors"
@@ -13,23 +13,23 @@ import (
 
 	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/core/repository/authz"
-	userlogic "chihqiang/ten-admin/logic/user"
+	commonlogic "chihqiang/ten-admin/logic/common"
 	"chihqiang/ten-admin/model"
 )
 
-// AttachmentHandler 处理后台账号与 C 端用户共用的附件上传。
-type AttachmentHandler struct {
-	attachments *userlogic.AttachmentLogic
+// AttachmentUploadHandler 处理后台账号与 C 端用户共用的附件上传。
+type AttachmentUploadHandler struct {
+	attachments *commonlogic.AttachmentUploadLogic
 }
 
-// NewAttachmentHandler 创建附件上传 Handler。
-func NewAttachmentHandler(attachments *userlogic.AttachmentLogic) *AttachmentHandler {
-	return &AttachmentHandler{attachments: attachments}
+// NewAttachmentUploadHandler 创建附件上传 Handler。
+func NewAttachmentUploadHandler(attachments *commonlogic.AttachmentUploadLogic) *AttachmentUploadHandler {
+	return &AttachmentUploadHandler{attachments: attachments}
 }
 
 // Upload 处理 POST /api/v1/attachments/upload。登录账号按后台账号记录，
-// C 端用户按用户记录，底层上传能力共享 logic/user。
-func (h *AttachmentHandler) Upload(w http.ResponseWriter, r *http.Request) {
+// C 端用户按用户记录，底层上传能力共享 logic/common。
+func (h *AttachmentUploadHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	uploaderType := model.UploaderTypeAccount
 	if authz.IsUser(r.Context()) {
 		uploaderType = model.UploaderTypeUser
@@ -38,7 +38,7 @@ func (h *AttachmentHandler) Upload(w http.ResponseWriter, r *http.Request) {
 }
 
 // upload 按上传人类型保存附件。
-func (h *AttachmentHandler) upload(w http.ResponseWriter, r *http.Request, uploaderType int8) {
+func (h *AttachmentUploadHandler) upload(w http.ResponseWriter, r *http.Request, uploaderType int8) {
 	ctx := r.Context()
 	if h.attachments == nil {
 		_ = rest.ErrorJSONCtx(ctx, w, rest.ErrServerUnavailable)
@@ -50,7 +50,7 @@ func (h *AttachmentHandler) upload(w http.ResponseWriter, r *http.Request, uploa
 	if err := r.ParseMultipartForm(maxSize); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			_ = rest.ErrorJSONCtx(ctx, w, userlogic.ErrAttachmentTooLarge)
+			_ = rest.ErrorJSONCtx(ctx, w, commonlogic.ErrAttachmentTooLarge)
 			return
 		}
 		_ = rest.ErrorJSONCtx(ctx, w, rest.ErrBadRequest)
@@ -67,11 +67,11 @@ func (h *AttachmentHandler) upload(w http.ResponseWriter, r *http.Request, uploa
 
 	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
 	if err != nil {
-		_ = rest.ErrorJSONCtx(ctx, w, userlogic.ErrAttachmentTooLarge)
+		_ = rest.ErrorJSONCtx(ctx, w, commonlogic.ErrAttachmentTooLarge)
 		return
 	}
 	if int64(len(data)) > maxSize {
-		_ = rest.ErrorJSONCtx(ctx, w, userlogic.ErrAttachmentTooLarge)
+		_ = rest.ErrorJSONCtx(ctx, w, commonlogic.ErrAttachmentTooLarge)
 		return
 	}
 	if len(data) == 0 {
@@ -90,7 +90,7 @@ func (h *AttachmentHandler) upload(w http.ResponseWriter, r *http.Request, uploa
 }
 
 // ImportImageFromRemote 处理 POST /api/v1/attachments/remote，从远程地址导入图片。
-func (h *AttachmentHandler) ImportImageFromRemote(w http.ResponseWriter, r *http.Request) {
+func (h *AttachmentUploadHandler) ImportImageFromRemote(w http.ResponseWriter, r *http.Request) {
 	uploaderType := model.UploaderTypeAccount
 	if authz.IsUser(r.Context()) {
 		uploaderType = model.UploaderTypeUser
@@ -99,7 +99,7 @@ func (h *AttachmentHandler) ImportImageFromRemote(w http.ResponseWriter, r *http
 }
 
 // importImageFromRemoteData 只允许 http/https 公网图片，禁止内网地址和 localhost。
-func (h *AttachmentHandler) importImageFromRemoteData(w http.ResponseWriter, r *http.Request, uploaderType int8) {
+func (h *AttachmentUploadHandler) importImageFromRemoteData(w http.ResponseWriter, r *http.Request, uploaderType int8) {
 	ctx := r.Context()
 	if h.attachments == nil {
 		_ = rest.ErrorJSONCtx(ctx, w, rest.ErrServerUnavailable)
@@ -159,7 +159,7 @@ func (h *AttachmentHandler) importImageFromRemoteData(w http.ResponseWriter, r *
 		return
 	}
 	if int64(len(data)) > maxSize {
-		_ = rest.ErrorJSONCtx(ctx, w, userlogic.ErrAttachmentTooLarge)
+		_ = rest.ErrorJSONCtx(ctx, w, commonlogic.ErrAttachmentTooLarge)
 		return
 	}
 	if len(data) == 0 {

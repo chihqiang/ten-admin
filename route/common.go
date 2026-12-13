@@ -28,8 +28,8 @@ func (r *CommonRoutes) registerAttachments() {
 	sc := r.handlers
 	attachments := r.api.Group("/attachments")
 	attachments.Use(middleware.PrincipalMiddlewares(r.handlers.Core)...)
-	attachments.AddRoute(rest.Route{Method: http.MethodPost, Path: "/upload", Handler: sc.UserAttachmentHandler.Upload})
-	attachments.AddRoute(rest.Route{Method: http.MethodPost, Path: "/remote", Handler: sc.UserAttachmentHandler.ImportImageFromRemote})
+	attachments.AddRoute(rest.Route{Method: http.MethodPost, Path: "/upload", Handler: sc.AttachmentUploadHandler.Upload})
+	attachments.AddRoute(rest.Route{Method: http.MethodPost, Path: "/remote", Handler: sc.AttachmentUploadHandler.ImportImageFromRemote})
 
 }
 

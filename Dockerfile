@@ -1,6 +1,9 @@
 # 一体化镜像：Go 后端 + Next 管理台 + www 静态站 + Nginx + Supervisor
 # 构建：docker build -t zhiqiangwang/app:ten-admin .
-# 运行：docker run -d --name ten-admin-all -p 8080:80 -e ALLOW_INSECURE_SECRET=true  zhiqiangwang/app:ten-admin
+# 运行：docker run -d --name ten-admin-all -p 80:80 \
+#   -e JWT_SECRET="$(openssl rand -hex 32)" \
+#   -e ADMIN_PASSWORD="$(openssl rand -base64 18)" \
+#   -v ten-admin-data:/app/data zhiqiangwang/app:ten-admin
 
 FROM golang:1.25-alpine AS go-builder
 
@@ -8,9 +11,11 @@ WORKDIR /src
 
 RUN apk add --no-cache build-base ca-certificates tzdata
 
+# 在下载依赖之前设置镜像源，否则该层不会使用它。
+ENV GOPROXY=https://goproxy.cn,direct
+
 COPY go.mod go.sum ./
 RUN go mod download
-ENV GOPROXY=https://goproxy.cn,direct
 
 COPY . .
 RUN CGO_ENABLED=1 GOOS=linux go build -buildvcs=false -trimpath -ldflags="-s -w" -o /out/ten-admin .
@@ -68,6 +73,6 @@ ENV TZ=Asia/Shanghai
 
 EXPOSE 80
 
-HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 CMD wget -qO- http://127.0.0.1/ >/dev/null || exit 1
+HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 CMD wget -qO- http://127.0.0.1/health >/dev/null || exit 1
 
 CMD ["/usr/local/bin/entrypoint.sh"]

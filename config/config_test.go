@@ -311,3 +311,63 @@ func TestValidatePasskeyConfig(t *testing.T) {
 	cfg.Security.Passkey.UserVerification = "required"
 	assert.NoError(t, cfg.Validate())
 }
+
+func TestValidateRejectsWeakAdminPassword(t *testing.T) {
+	cfg := Config{
+		DB:  orm.Config{Driver: orm.DriverSQLite},
+		JWT: JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour},
+	}
+	// 空密码表示库中已有账号、本次不会创建引导管理员，由 seed 决定是否失败。
+	assert.NoError(t, cfg.Validate())
+
+	// 生产模式（allowInsecureSecret=false）拒绝示例弱口令。
+	cfg.Admin.Password = "admin123"
+	assert.ErrorIs(t, cfg.Validate(), ErrWeakAdminPassword)
+
+	// 本地开发模式允许默认口令，但仍拒绝过短口令。
+	cfg.JWT.AllowInsecureSecret = true
+	assert.NoError(t, cfg.Validate())
+	cfg.Admin.Password = "short"
+	assert.ErrorIs(t, cfg.Validate(), ErrWeakAdminPassword)
+
+	// 生产模式接受足够强的口令。
+	cfg.JWT.AllowInsecureSecret = false
+	cfg.Admin.Password = "a-strong-passphrase"
+	assert.NoError(t, cfg.Validate())
+}
+
+// TestRootConfigRunsWithoutEnv 确认根配置是自包含的本地开发配置：
+// 不设置任何环境变量也能通过校验，并使用文档中的默认账号。
+func TestRootConfigRunsWithoutEnv(t *testing.T) {
+	t.Setenv("JWT_SECRET", "")
+	t.Setenv("ADMIN_PASSWORD", "")
+
+	var cfg Config
+	require.NoError(t, conf.Load("../config.yaml", &cfg, conf.UseEnv()))
+	require.NoError(t, cfg.Validate())
+	assert.Equal(t, "admin", cfg.Admin.Username)
+	assert.Equal(t, "admin123", cfg.Admin.Password)
+	assert.True(t, cfg.JWT.AllowInsecureSecret)
+}
+
+// TestDeployConfigRequiresStrongEnv 确认准上线配置没有可用的默认密钥：
+// 缺少 JWT_SECRET 时必须拒绝启动，注入强密钥后才通过校验。
+func TestDeployConfigRequiresStrongEnv(t *testing.T) {
+	t.Setenv("JWT_SECRET", "")
+	t.Setenv("ADMIN_PASSWORD", "")
+	t.Setenv("ALLOW_INSECURE_SECRET", "false")
+
+	var insecure Config
+	// conf.Load 会在解析后调用 Config.Validate，因此缺密钥会在加载阶段失败。
+	err := conf.Load("../deploy/conf/config.yaml", &insecure, conf.UseEnv())
+	require.Error(t, err, "缺少强 JWT 密钥时部署配置必须拒绝启动")
+	assert.ErrorIs(t, err, ErrWeakJWTSecret)
+
+	t.Setenv("JWT_SECRET", "01234567890123456789012345678901")
+	t.Setenv("ADMIN_PASSWORD", "a-strong-passphrase")
+
+	var secure Config
+	require.NoError(t, conf.Load("../deploy/conf/config.yaml", &secure, conf.UseEnv()))
+	assert.True(t, secure.Admin.MustChangePassword)
+	assert.NotEmpty(t, secure.Security.TrustedProxies)
+}

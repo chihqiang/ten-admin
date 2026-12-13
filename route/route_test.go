@@ -133,15 +133,16 @@ func encryptTestBody(t *testing.T, plain string) string {
 	require.NoError(t, err)
 	gcm, err := cipher.NewGCM(block)
 	require.NoError(t, err)
-	sealed := gcm.Seal(nil, iv, []byte(plain), nil)
 	nonce := make([]byte, 8)
 	_, err = rand.Read(nonce)
 	require.NoError(t, err)
-	raw, err := json.Marshal(crypt.Envelope{
+	item := crypt.Envelope{
 		KID: "route-test", EncKey: base64.StdEncoding.EncodeToString(encKey),
-		IV: base64.StdEncoding.EncodeToString(iv), Data: base64.StdEncoding.EncodeToString(sealed),
-		TS: time.Now().Unix(), Nonce: fmt.Sprintf("%x", nonce),
-	})
+		IV: base64.StdEncoding.EncodeToString(iv), TS: time.Now().Unix(), Nonce: fmt.Sprintf("%x", nonce),
+	}
+	sealed := gcm.Seal(nil, iv, []byte(plain), item.AAD())
+	item.Data = base64.StdEncoding.EncodeToString(sealed)
+	raw, err := json.Marshal(item)
 	require.NoError(t, err)
 	return string(raw)
 }

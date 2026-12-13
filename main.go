@@ -30,11 +30,8 @@ func main() {
 			logger.Fatal("填充配置默认值失败", logger.Err(err))
 		}
 	}
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.Check(); err != nil {
 		logger.Fatal("配置校验失败", logger.Err(err))
-	}
-	if cfg.JWT.AllowInsecureSecret {
-		logger.Warn("jwt.allowInsecureSecret=true：正在使用开发密钥，生产环境必须更换 JWT 密钥并关闭该开关")
 	}
 
 	// 2. HTTP 服务：认证与权限由 route 按分组挂载，这里不设全局认证。

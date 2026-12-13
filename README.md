@@ -34,12 +34,12 @@
 
 ```bash
 go mod download
-
-export JWT_SECRET="$(openssl rand -hex 32)"
-export ADMIN_PASSWORD="admin123"
-
 go run .
 ```
+
+[`config.yaml`](config.yaml) 是本地开发配置，带可直接运行的默认值（开发 JWT 密钥、`admin/admin123`），无需额外环境变量。
+
+准上线/生产使用 [`deploy/conf/config.yaml`](deploy/conf/config.yaml)，其中的密钥与口令全部通过环境变量注入。
 
 默认监听 `0.0.0.0:8080`。
 
@@ -50,13 +50,13 @@ go run .
 - 写入种子菜单和权限
 - 创建引导管理员
 
-默认账号：
+默认账号（仅本地开发）：
 
 ```text
 admin / admin123
 ```
 
-首次登录需要修改密码。
+首次登录需要修改密码（`admin.mustChangePassword: true`；本地想跳过可改为 `false`）。
 
 健康检查：
 
@@ -107,10 +107,14 @@ http://localhost:5173
 docker build -t zhiqiangwang/app:ten-admin .
 ```
 
-运行：
+运行（首次启动必须提供 JWT 密钥与管理员密码）：
 
 ```bash
-docker run -d --name ten-admin-all -p 80:80 zhiqiangwang/app:ten-admin
+docker run -d --name ten-admin-all -p 80:80 \
+  -e JWT_SECRET="$(openssl rand -hex 32)" \
+  -e ADMIN_PASSWORD="$(openssl rand -base64 18)" \
+  -v ten-admin-data:/app/data \
+  zhiqiangwang/app:ten-admin
 ```
 
 访问：
@@ -121,17 +125,19 @@ docker run -d --name ten-admin-all -p 80:80 zhiqiangwang/app:ten-admin
 接口：  http://127.0.0.1/api/v1/site/config
 ```
 
-默认环境变量：
-
-```text
-JWT_SECRET=change-me-at-least-32-bytes-secret
-ADMIN_PASSWORD=admin123
-```
+镜像没有可用的默认密钥或默认密码：缺少 `JWT_SECRET` 会因弱密钥拒绝启动，
+缺少 `ADMIN_PASSWORD` 且账号表为空时会建号失败并提示。
 
 生产环境必须覆盖：
 
 ```bash
-docker run -d --name ten-admin-all -p 80:80 -e JWT_SECRET="$(openssl rand -hex 32)" -e ADMIN_PASSWORD="change-me-now" -v ten-admin-data:/app/data zhiqiangwang/app:ten-admin
+docker run -d --name ten-admin-all -p 80:80 \
+  -e JWT_SECRET="$(openssl rand -hex 32)" \
+  -e ADMIN_PASSWORD="$(openssl rand -base64 18)" \
+  -e PAYMENT_TOKEN_SECRET="$(openssl rand -hex 32)" \
+  -e ALLOW_INSECURE_SECRET=false \
+  -v ten-admin-data:/app/data \
+  zhiqiangwang/app:ten-admin
 ```
 
 首次启动自动生成：
@@ -140,7 +146,7 @@ docker run -d --name ten-admin-all -p 80:80 -e JWT_SECRET="$(openssl rand -hex 3
 /app/data/security/dev.pem
 ```
 
-需要固定密钥时可挂载覆盖。
+需要固定密钥时可挂载覆盖；生产环境应挂载固定密钥，避免重建容器后客户端缓存的公钥失效。
 
 ## 配置
 
@@ -149,12 +155,14 @@ docker run -d --name ten-admin-all -p 80:80 -e JWT_SECRET="$(openssl rand -hex 3
 - [`config.yaml`](config.yaml)
 - [`deploy/conf/config.yaml`](deploy/conf/config.yaml)
 
-常用环境变量：
+常用环境变量（用于 [`deploy/conf/config.yaml`](deploy/conf/config.yaml) 与一体化镜像；本地根配置已内置默认值）：
 
 ```text
 JWT_SECRET
+ALLOW_INSECURE_SECRET
 ADMIN_USERNAME
 ADMIN_PASSWORD
+PAYMENT_TOKEN_SECRET
 DB_DRIVER
 DB_HOST
 DB_PORT
@@ -163,15 +171,17 @@ DB_PASSWORD
 DB_NAME
 REDIS_ENABLED
 REDIS_ADDR
+REDIS_PASSWORD
 APP_PORT
 ```
 
 生产环境必须修改：
 
-- `jwt.secret`
-- 默认管理员密码
+- `jwt.secret`（并设置 `ALLOW_INSECURE_SECRET=false`）
+- 管理员初始密码
+- 支付 token 密钥
 - CORS 域名
-- `security.trustedProxies`
+- `security.trustedProxies`（一体化镜像已默认信任本机 nginx）
 
 ## 开发与测试
 

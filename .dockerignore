@@ -12,3 +12,4 @@ deploy/compose/data
 *.db
 **/dist
 **/.gocache
+.DS_Store

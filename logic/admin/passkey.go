@@ -48,17 +48,21 @@ var (
 
 // PasskeyLogic 负责 WebAuthn 注册、登录与凭证管理。
 type PasskeyLogic struct {
-	db    *gorm.DB
-	wa    *webauthn.WebAuthn
-	store cache.Cache
-	cfg   config.Passkey
-	auth  *AuthLogic
+	db       *gorm.DB
+	wa       *webauthn.WebAuthn
+	store    cache.Cache
+	cfg      config.Passkey
+	auth     *AuthLogic
+	accounts *AccountLogic
 }
 
 // NewPasskeyLogic 创建 PasskeyLogic。未启用时 wa 可以为 nil。
 func NewPasskeyLogic(core *svc.ServiceContext) (*PasskeyLogic, error) {
 	cfg := core.Config.Security.Passkey
-	logic := &PasskeyLogic{db: core.DB, store: core.PasskeyStore, cfg: cfg, auth: NewAuthLogic(core)}
+	logic := &PasskeyLogic{
+		db: core.DB, store: core.PasskeyStore, cfg: cfg,
+		auth: NewAuthLogic(core), accounts: NewAccountLogic(core),
+	}
 	if !cfg.Enabled {
 		return logic, nil
 	}
@@ -513,9 +517,20 @@ func (l *PasskeyLogic) Delete(
 }
 
 // ResetForAccount 由管理员清空指定账号的全部 Passkey，并吊销其现有会话。
-func (l *PasskeyLogic) ResetForAccount(ctx context.Context, accountID int64) (int64, error) {
+// 操作者必须能看到目标账号，且不能管理角色权限高于自己的账号，避免绕过
+// 账号管理接口越权重置超级管理员的凭证。
+func (l *PasskeyLogic) ResetForAccount(ctx context.Context, operatorID, accountID int64) (int64, error) {
 	if accountID <= 0 {
 		return 0, ErrPasskeyNotFound
+	}
+	if operatorID != accountID {
+		account, err := l.accounts.getScoped(ctx, operatorID, accountID)
+		if err != nil {
+			return 0, err
+		}
+		if err := l.accounts.ensureCanManageAccount(ctx, operatorID, account.ID); err != nil {
+			return 0, err
+		}
 	}
 	result := l.db.WithContext(ctx).
 		Where("account_id = ? AND provider = ?", accountID, model.IdentityProviderPasskey).
