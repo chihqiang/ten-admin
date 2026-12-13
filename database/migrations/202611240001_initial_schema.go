@@ -19,7 +19,7 @@ var Migration202611240001 = migrate.Migration{
 			&model.OperationLog{}, &model.LoginLog{},
 			&model.ScheduledTask{}, &model.TaskRun{},
 			&model.Attachment{}, &model.RefreshTokenHistory{}, &model.PasswordHistory{},
-			&model.UserGroup{}, &model.User{},
+			&model.UserGroup{}, &model.User{}, &model.UserPasswordHistory{},
 			&model.UserAssetLog{}, &model.CheckinRecord{}, &model.CheckinStat{}, &model.AccountIdentity{},
 			&model.Region{}, &model.UserAddress{}, &model.Channel{},
 			&model.PaymentIntent{}, &model.PaymentTransaction{}, &model.PaymentToken{},
@@ -32,6 +32,7 @@ var Migration202611240001 = migrate.Migration{
 		return database.Migrator().DropTable(
 			model.TableAccountRoles, model.TableRoleMenus, model.TableRegions, model.TableUserAddresses,
 			model.TableAccountIdentities, model.TablePasswordHistories, model.TableRefreshTokenHistories,
+			model.TableUserPasswordHistories,
 			model.TableAttachments, model.TableTaskRuns,
 			model.TableScheduledTasks, model.TableOperationLogs, model.TableLoginLogs,
 			model.TableLoginAttempts, model.TableSessions, model.TableMenus,

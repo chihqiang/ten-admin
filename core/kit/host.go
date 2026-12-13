@@ -18,10 +18,14 @@ func CheckPublicHost(host string) error {
 		return rest.NewStatusError(http.StatusBadRequest, "图片域名无法解析")
 	}
 	for _, ip := range ips {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-			ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		if !isPublicIP(ip) {
 			return rest.NewStatusError(http.StatusBadRequest, "不允许导入内网地址")
 		}
 	}
 	return nil
+}
+
+// isPublicIP 报告地址是否为可访问的公网单播地址。
+func isPublicIP(ip net.IP) bool {
+	return ip.IsGlobalUnicast() && !ip.IsPrivate()
 }

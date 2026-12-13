@@ -30,6 +30,7 @@ const (
 	TableUserGroups              = "ten_user_groups"
 	TableUsers                   = "ten_users"
 	TableUserAssetLogs           = "ten_user_asset_logs"
+	TableUserPasswordHistories   = "ten_user_password_histories"
 	TableAccountIdentities       = "ten_account_identities"
 	TableRegions                 = "ten_regions"
 	TableUserAddresses           = "ten_user_addresses"

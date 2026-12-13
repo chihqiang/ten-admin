@@ -124,18 +124,7 @@ func (h *AttachmentUploadHandler) importImageFromRemoteData(w http.ResponseWrite
 		return
 	}
 
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("too many redirects")
-			}
-			if err := kit.CheckPublicHost(next.URL.Hostname()); err != nil {
-				return err
-			}
-			return nil
-		},
-	}
+	client := kit.NewPublicHTTPClient(15 * time.Second)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		_ = rest.ErrorJSONCtx(ctx, w, rest.NewStatusError(http.StatusBadRequest, "图片地址不合法"))

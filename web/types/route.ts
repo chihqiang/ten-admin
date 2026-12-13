@@ -55,6 +55,9 @@ export const ROUTES = {
   attachments: "/ops/attachment",
   checkin: "/user/checkin",
   checkinRecords: "/user/checkin/records",
+  paymentIntents: "/payment/intents",
+  paymentTransactions: "/payment/transactions",
+  paymentRefunds: "/payment/refunds",
   login: "/login",
 } as const;
 
@@ -211,6 +214,21 @@ export const ROUTE_META = {
     permissions: [PERMISSIONS.oauthTokenList],
     icon: KeyRound,
   },
+  [ROUTES.paymentIntents]: {
+    title: "支付意图",
+    permissions: [PERMISSIONS.paymentIntentList],
+    icon: ReceiptText,
+  },
+  [ROUTES.paymentTransactions]: {
+    title: "支付交易",
+    permissions: [PERMISSIONS.paymentTransactionList],
+    icon: Wallet,
+  },
+  [ROUTES.paymentRefunds]: {
+    title: "退款记录",
+    permissions: [PERMISSIONS.paymentRefundList],
+    icon: ReceiptText,
+  },
   [ROUTES.checkinRecords]: {
     title: "签到记录",
     permissions: [PERMISSIONS.checkinRecords],
@@ -227,9 +245,19 @@ export const ROUTE_META = {
 /** 已登记元数据的页面路径。 */
 export type RoutePath = keyof typeof ROUTE_META;
 
+/** 详情页按列表路径前缀继承权限；避免 `/payment/intents/{id}` 落到默认放行。 */
+const ROUTE_PREFIX_PERMISSIONS: readonly [string, readonly Permission[]][] = [
+  ["/payment/intents/", [PERMISSIONS.paymentIntentRead] as const],
+];
+
 /** 返回页面所需权限码；未登记的路径返回 undefined。 */
 export function routePermissions(pathname: string): readonly string[] | undefined {
-  return ROUTE_META[pathname as RoutePath]?.permissions;
+  const direct = ROUTE_META[pathname as RoutePath]?.permissions;
+  if (direct) return direct;
+  for (const [prefix, permissions] of ROUTE_PREFIX_PERMISSIONS) {
+    if (pathname.startsWith(prefix)) return permissions;
+  }
+  return undefined;
 }
 
 /** 返回页面图标；未登记的路径返回 undefined。 */

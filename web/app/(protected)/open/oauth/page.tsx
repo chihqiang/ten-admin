@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { createOAuthClient, deleteOAuthClient, getOAuthClientOptions, listOAuthClients, rotateOAuthClientSecret, updateOAuthClient } from "@/api/oauth-clients";
 import type { OAuthClient, OAuthClientPayload } from "@/api/oauth-clients";
 import { ApiError } from "@/lib/client";
-import { copyURL } from "@/lib/clipboard";
+import { copyText } from "@/lib/clipboard";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { ListPage } from "@/components/common/list-page";
 import { PageHeader } from "@/components/common/page-header";
@@ -263,7 +263,7 @@ export default function OAuthClientPage() {
       <Dialog open={Boolean(secret)} onOpenChange={(next) => { if (!next) setSecret(""); }}>
         <DialogContent><DialogHeader><DialogTitle>客户端密钥</DialogTitle></DialogHeader>
           <p className="text-muted-foreground text-sm">密钥只显示一次，请立即保存。</p>
-          <div className="flex gap-2"><Input readOnly value={secret} className="font-mono text-xs" /><Button variant="outline" onClick={() => { if (secret) void copyURL(secret).then((ok) => ok ? toast.success("已复制") : toast.error("复制失败")); }}><Copy className="size-4" /></Button></div>
+          <div className="flex gap-2"><Input readOnly value={secret} className="font-mono text-xs" /><Button variant="outline" onClick={() => { if (secret) void copyText(secret).then((ok) => ok ? toast.success("已复制") : toast.error("复制失败")); }}><Copy className="size-4" /></Button></div>
           <DialogFooter><Button onClick={() => setSecret("")}>完成</Button></DialogFooter>
         </DialogContent>
       </Dialog>

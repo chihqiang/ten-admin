@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,4 +134,48 @@ func TestRejectTamperedNonce(t *testing.T) {
 
 	_, err = decryptor.Decrypt(context.Background(), raw)
 	assert.Equal(t, CodeDecryptFailed, err.(*Error).Code)
+}
+
+// TestRejectOversizedNonce 验证超长 nonce 在校验阶段被拒绝，不会进入缓存。
+func TestRejectOversizedNonce(t *testing.T) {
+	decryptor, key := testDecryptor(t)
+	raw, err := encryptForTest(&key.PublicKey, []byte(`{}`), "k1", time.Now().Unix(),
+		strings.Repeat("a", maxNonceLength+1))
+	require.NoError(t, err)
+	_, err = decryptor.Decrypt(context.Background(), raw)
+	assert.Equal(t, CodeEnvelopeInvalid, err.(*Error).Code)
+}
+
+// TestRejectOversizedKID 验证超长 kid 被拒绝。
+func TestRejectOversizedKID(t *testing.T) {
+	decryptor, key := testDecryptor(t)
+	raw, err := encryptForTest(&key.PublicKey, []byte(`{}`), strings.Repeat("k", maxKIDLength+1),
+		time.Now().Unix(), "nonce-long-kid")
+	require.NoError(t, err)
+	_, err = decryptor.Decrypt(context.Background(), raw)
+	assert.Equal(t, CodeEnvelopeInvalid, err.(*Error).Code)
+}
+
+// TestNonceNotConsumedOnDecryptFailure 验证解密失败不会占用 nonce，
+// 同一 nonce 的合法请求随后仍可通过。
+func TestNonceNotConsumedOnDecryptFailure(t *testing.T) {
+	decryptor, key := testDecryptor(t)
+	now := time.Now().Unix()
+	const nonce = "nonce-retry"
+
+	bad, err := encryptForTest(&key.PublicKey, []byte(`{}`), "k1", now, nonce)
+	require.NoError(t, err)
+	var envelope Envelope
+	require.NoError(t, json.Unmarshal(bad, &envelope))
+	envelope.Data = envelope.Data[:len(envelope.Data)-1] + "A"
+	bad, err = json.Marshal(envelope)
+	require.NoError(t, err)
+	_, err = decryptor.Decrypt(context.Background(), bad)
+	assert.Equal(t, CodeDecryptFailed, err.(*Error).Code)
+
+	good, err := encryptForTest(&key.PublicKey, []byte(`{"ok":true}`), "k1", now, nonce)
+	require.NoError(t, err)
+	plain, err := decryptor.Decrypt(context.Background(), good)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(plain))
 }

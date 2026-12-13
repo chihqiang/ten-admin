@@ -160,3 +160,92 @@ func (s *PasswordLogic) checkHistory(ctx context.Context, account *model.Account
 	}
 	return nil
 }
+
+// SetUser 校验用户密码历史、加密并更新密码，同时记录修改时间与历史。
+// C 端用户与后台账号使用同一套密码策略，避免两套规则漂移。
+func (s *PasswordLogic) SetUser(ctx context.Context, user *model.User, plain string) error {
+	if err := s.checkUserHistory(ctx, user, plain); err != nil {
+		return err
+	}
+	encoded, err := hash.BcryptHashDefault(plain)
+	if err != nil {
+		return fmt.Errorf("password: 加密密码失败: %w", err)
+	}
+	now := time.Now()
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(user).Updates(map[string]any{
+			"password":            encoded,
+			"password_changed_at": now,
+		}).Error; err != nil {
+			return err
+		}
+		return s.addUserHistory(tx, user.ID, encoded, now)
+	})
+	if err != nil {
+		return fmt.Errorf("password: 更新用户密码失败: %w", err)
+	}
+	user.Password = encoded
+	user.PasswordChangedAt = &now
+	return nil
+}
+
+// addUserHistory 写入用户密码历史，并只保留最近 historyCount 条。
+func (s *PasswordLogic) addUserHistory(tx *gorm.DB, userID int64, encoded string, now time.Time) error {
+	if s.policy.HistoryCount <= 0 {
+		return nil
+	}
+	history := model.UserPasswordHistory{
+		UserID: userID, PasswordHash: encoded, CreatedAt: now,
+	}
+	if err := tx.Create(&history).Error; err != nil {
+		return fmt.Errorf("password: 记录用户密码历史失败: %w", err)
+	}
+	var ids []int64
+	if err := tx.Model(&model.UserPasswordHistory{}).
+		Where("user_id = ?", userID).
+		Order("id DESC").Offset(s.policy.HistoryCount).Limit(1).
+		Pluck("id", &ids).Error; err != nil {
+		return fmt.Errorf("password: 查询用户密码历史失败: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := tx.Where("user_id = ? AND id <= ?", userID, ids[0]).
+		Delete(&model.UserPasswordHistory{}).Error; err != nil {
+		return fmt.Errorf("password: 清理用户密码历史失败: %w", err)
+	}
+	return nil
+}
+
+// checkUserHistory 校验新密码是否与当前密码或最近 historyCount 次密码重复。
+func (s *PasswordLogic) checkUserHistory(ctx context.Context, user *model.User, plain string) error {
+	if s.policy.HistoryCount <= 0 {
+		return nil
+	}
+	if user.Password != "" && hash.BcryptMatch(user.Password, plain) {
+		return ErrPasswordReused
+	}
+	var hashes []string
+	if err := s.db.WithContext(ctx).Model(&model.UserPasswordHistory{}).
+		Where("user_id = ?", user.ID).
+		Order("id DESC").Limit(s.policy.HistoryCount).
+		Pluck("password_hash", &hashes).Error; err != nil {
+		return fmt.Errorf("password: 查询用户密码历史失败: %w", err)
+	}
+	for _, encoded := range hashes {
+		if hash.BcryptMatch(encoded, plain) {
+			return ErrPasswordReused
+		}
+	}
+	return nil
+}
+
+// AddUserHistory 记录一次用户密码历史，用于创建账号时保存初始密码。
+func (s *PasswordLogic) AddUserHistory(ctx context.Context, userID int64, encoded string) error {
+	if s.policy.HistoryCount <= 0 {
+		return nil
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return s.addUserHistory(tx, userID, encoded, time.Now())
+	})
+}

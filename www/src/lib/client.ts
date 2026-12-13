@@ -59,6 +59,12 @@ export interface SecureRequestSettings extends ClientRequestSettings {
 /** 刷新令牌结果：成功、会话确认失效、暂时性失败。 */
 type RefreshResult = "ok" | "unauthorized" | "error";
 
+/** 跨标签页刷新锁：Web Locks 不可用时回退到 localStorage。 */
+const REFRESH_LOCK_NAME = "ten-admin-www:refresh";
+const REFRESH_LOCK_KEY = "ten-admin-www:refresh-lock";
+const REFRESH_LOCK_TTL_MS = 20_000;
+const REFRESH_LOCK_WAIT_MS = 100;
+
 /** 用户端 HTTP 客户端。 */
 export class TenClient {
   readonly baseUrl =
@@ -235,8 +241,13 @@ export class TenClient {
     const refreshToken = authStorage.refreshToken();
     if (!refreshToken) return "unauthorized";
     if (!this.refreshing) {
-      this.refreshing = (async (): Promise<RefreshResult> => {
-        const body = await this.encryptRequest({ refreshToken });
+      this.refreshing = this.withRefreshLock(async (): Promise<RefreshResult> => {
+        // 抢到锁后重新读取：其他标签页可能已经完成轮换。
+        const latest = authStorage.refreshToken();
+        if (!latest) return "unauthorized";
+        if (latest !== refreshToken) return "ok";
+
+        const body = await this.encryptRequest({ refreshToken: latest });
         const response = await fetch(`${this.baseUrl}/user/auth/refresh`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -248,9 +259,57 @@ export class TenClient {
         const payload = (await response.json()) as Envelope<LoginResult>;
         authStorage.save(payload.data.token, payload.data.refreshToken, payload.data.user);
         return "ok";
-      })().catch((): RefreshResult => "error").finally(() => { this.refreshing = null; });
+      }).catch((): RefreshResult => "error").finally(() => { this.refreshing = null; });
     }
     return this.refreshing;
+  }
+
+  /** 在跨标签页互斥锁内执行刷新；优先使用 Web Locks，旧浏览器回退 localStorage。 */
+  private async withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+    if (typeof navigator !== "undefined" && navigator.locks) {
+      return navigator.locks.request(REFRESH_LOCK_NAME, task);
+    }
+    const release = await this.acquireRefreshLock();
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  }
+
+  /** 读取 localStorage 刷新锁；不存在或格式非法时返回 null。 */
+  private readRefreshLock(): { id: string; expiresAt: number } | null {
+    try {
+      const raw = window.localStorage.getItem(REFRESH_LOCK_KEY);
+      return raw ? (JSON.parse(raw) as { id: string; expiresAt: number }) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 获取 localStorage 刷新锁，返回释放函数。 */
+  private async acquireRefreshLock(): Promise<() => void> {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const deadline = Date.now() + REFRESH_LOCK_TTL_MS;
+    while (Date.now() < deadline) {
+      const current = this.readRefreshLock();
+      if (!current || current.expiresAt < Date.now()) {
+        window.localStorage.setItem(
+          REFRESH_LOCK_KEY,
+          JSON.stringify({ id, expiresAt: Date.now() + REFRESH_LOCK_TTL_MS }),
+        );
+        // 二次确认，缩小两个标签页同时抢锁的窗口。
+        if (this.readRefreshLock()?.id === id) {
+          return () => {
+            if (this.readRefreshLock()?.id === id) {
+              window.localStorage.removeItem(REFRESH_LOCK_KEY);
+            }
+          };
+        }
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, REFRESH_LOCK_WAIT_MS));
+    }
+    throw new ApiError("登录状态校验超时，请重试", 503);
   }
 
   /** 获取当前请求加密公钥。 */

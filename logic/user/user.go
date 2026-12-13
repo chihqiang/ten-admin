@@ -174,9 +174,11 @@ func (l *UserLogic) Create(ctx context.Context, req *CreateUserRequest) (*model.
 	if nickname == "" {
 		nickname = req.Username
 	}
+	now := time.Now()
 	user := model.User{
 		Username: req.Username, Password: encoded,
-		Nickname: nickname, Avatar: req.Avatar,
+		PasswordChangedAt: &now,
+		Nickname:          nickname, Avatar: req.Avatar,
 		Phone: req.Phone, Email: req.Email,
 		GroupID: req.GroupID, Status: status,
 	}
@@ -185,6 +187,10 @@ func (l *UserLogic) Create(ctx context.Context, req *CreateUserRequest) (*model.
 			return nil, ErrUserUsernameExists
 		}
 		return nil, fmt.Errorf("user: 创建用户失败: %w", err)
+	}
+	// 初始密码也写入历史，否则用户改一次再改回来时无法识别复用。
+	if err := l.passwords.AddUserHistory(ctx, user.ID, encoded); err != nil {
+		return nil, err
 	}
 	return l.Get(ctx, user.ID)
 }
@@ -300,17 +306,15 @@ func (l *UserLogic) ResetPassword(ctx context.Context, id int64, password string
 	if err := l.passwords.Validate(password); err != nil {
 		return err
 	}
-	encoded, err := hash.BcryptHashDefault(password)
-	if err != nil {
-		return fmt.Errorf("user: 加密密码失败: %w", err)
+	var user model.User
+	if err := l.db.WithContext(ctx).First(&user, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrUserNotFound
+		}
+		return fmt.Errorf("user: 查询用户失败: %w", err)
 	}
-	result := l.db.WithContext(ctx).Model(&model.User{}).
-		Where("id = ?", id).Update("password", encoded)
-	if result.Error != nil {
-		return fmt.Errorf("user: 重置用户密码失败: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return ErrUserNotFound
+	if err := l.passwords.SetUser(ctx, &user, password); err != nil {
+		return err
 	}
 	_ = l.revokeCredentials(ctx, id)
 	return nil

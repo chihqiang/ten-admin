@@ -459,13 +459,8 @@ func (l *UserAuthLogic) ChangePassword(ctx context.Context, userID int64, req *C
 	if !hash.BcryptMatch(user.Password, req.OldPassword) {
 		return ErrUserOldPasswordMismatch
 	}
-	encoded, err := hash.BcryptHashDefault(req.NewPassword)
-	if err != nil {
-		return fmt.Errorf("user-auth: 加密密码失败: %w", err)
-	}
-	if err := l.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
-		Update("password", encoded).Error; err != nil {
-		return fmt.Errorf("user-auth: 更新密码失败: %w", err)
+	if err := l.passwords.SetUser(ctx, &user, req.NewPassword); err != nil {
+		return err
 	}
 	return l.revokeCredentials(ctx, userID)
 }

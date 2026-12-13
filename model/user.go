@@ -28,11 +28,13 @@ type User struct {
 	Username string `gorm:"size:64;not null;uniqueIndex;comment:用户名" json:"username"`
 	// Password 只保存 bcrypt 哈希，接口不返回。
 	Password string `gorm:"size:128;not null;comment:密码哈希" json:"-"`
-	Nickname string `gorm:"size:64;comment:昵称" json:"nickname"`
-	Avatar   string `gorm:"size:255;comment:头像地址" json:"avatar"`
-	Phone    string `gorm:"size:32;index;comment:手机号" json:"phone"`
-	Email    string `gorm:"size:128;index;comment:邮箱" json:"email"`
-	Status   int8   `gorm:"not null;index:idx_ten_users_status;comment:状态：0 禁用 1 启用" json:"status"`
+	// PasswordChangedAt 是最近一次密码修改时间，供过期策略使用。
+	PasswordChangedAt *time.Time `gorm:"comment:密码修改时间" json:"passwordChangedAt,omitempty"`
+	Nickname          string     `gorm:"size:64;comment:昵称" json:"nickname"`
+	Avatar            string     `gorm:"size:255;comment:头像地址" json:"avatar"`
+	Phone             string     `gorm:"size:32;index;comment:手机号" json:"phone"`
+	Email             string     `gorm:"size:128;index;comment:邮箱" json:"email"`
+	Status            int8       `gorm:"not null;index:idx_ten_users_status;comment:状态：0 禁用 1 启用" json:"status"`
 	// Points 是可用于兑换奖励的积分，不能提现。
 	Points int64 `gorm:"not null;default:0;comment:积分" json:"points"`
 	// Balance 是账户余额，单位：分。展示时再换算成元。

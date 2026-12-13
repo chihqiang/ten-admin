@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"chihqiang/ten-admin/config"
+	commonlogic "chihqiang/ten-admin/logic/common"
 	"chihqiang/ten-admin/svc"
 )
 
@@ -55,4 +56,29 @@ func TestUserGroupAndUserCRUD(t *testing.T) {
 	// 删除用户后可以删除用户组。
 	require.NoError(t, users.Delete(ctx, user.ID))
 	require.NoError(t, users.DeleteGroup(ctx, group.ID))
+}
+
+// TestResetPasswordRejectsReuse 验证 C 端用户密码历史生效，旧密码不能再次使用。
+func TestResetPasswordRejectsReuse(t *testing.T) {
+	database := newTestDB(t)
+	ctx := context.Background()
+	users := NewUserLogic(&svc.ServiceContext{
+		DB: database,
+		Config: config.Config{Security: config.Security{
+			Password: config.Password{MinLength: 8, HistoryCount: 5},
+		}},
+	})
+
+	user, err := users.Create(ctx, &CreateUserRequest{
+		Username: "reuse001", Password: "password123",
+	})
+	require.NoError(t, err)
+	require.NoError(t, users.ResetPassword(ctx, user.ID, "newpassword123"))
+
+	// 改回旧密码必须被历史拦截。
+	assert.ErrorIs(t, users.ResetPassword(ctx, user.ID, "password123"),
+		commonlogic.ErrPasswordReused)
+	// 当前密码同样不能复用。
+	assert.ErrorIs(t, users.ResetPassword(ctx, user.ID, "newpassword123"),
+		commonlogic.ErrPasswordReused)
 }

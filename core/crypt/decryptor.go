@@ -70,6 +70,13 @@ func (s *Decryptor) PublicKeys() []PublicKey { return s.keyring.PublicKeys() }
 // MaxBody 返回信封最大字节数。
 func (s *Decryptor) MaxBody() int64 { return s.maxBody }
 
+// 信封元数据的长度上限。nonce/kid 会作为缓存键和日志字段，必须限制长度，
+// 避免匿名请求用超长字符串消耗内存或 Redis。
+const (
+	maxKIDLength   = 64
+	maxNonceLength = 128
+)
+
 // Decrypt 校验并解密信封，返回业务 JSON 明文。
 func (s *Decryptor) Decrypt(ctx context.Context, raw []byte) ([]byte, error) {
 	if int64(len(raw)) > s.maxBody {
@@ -83,19 +90,15 @@ func (s *Decryptor) Decrypt(ctx context.Context, raw []byte) ([]byte, error) {
 		envelope.TS <= 0 || envelope.EncKey == "" || envelope.IV == "" || envelope.Data == "" {
 		return nil, &Error{Code: CodeEnvelopeInvalid, Message: "加密信封字段不完整"}
 	}
+	if len(envelope.KID) > maxKIDLength || len(envelope.Nonce) > maxNonceLength {
+		return nil, &Error{Code: CodeEnvelopeInvalid, Message: "加密信封字段过长"}
+	}
 	privateKey, ok := s.keyring.privateKey(envelope.KID)
 	if !ok {
 		return nil, &Error{Code: CodeUnknownKID, Message: "未知的密钥版本"}
 	}
 	if delta := s.now().Sub(time.Unix(envelope.TS, 0)); delta > s.clockSkew || delta < -s.clockSkew {
 		return nil, &Error{Code: CodeClockSkew, Message: "请求时间戳超出允许范围"}
-	}
-	used, err := s.nonces.Use(ctx, envelope.Nonce, s.nonceTTL)
-	if err != nil {
-		return nil, &Error{Code: CodeDecryptFailed, Message: "nonce 校验失败"}
-	}
-	if !used {
-		return nil, &Error{Code: CodeNonceReplay, Message: "请求 nonce 已使用"}
 	}
 
 	encKey, err := base64.StdEncoding.DecodeString(envelope.EncKey)
@@ -125,6 +128,16 @@ func (s *Decryptor) Decrypt(ctx context.Context, raw []byte) ([]byte, error) {
 	plain, err := gcm.Open(nil, iv, data, envelope.AAD())
 	if err != nil {
 		return nil, &Error{Code: CodeDecryptFailed, Message: "请求解密失败"}
+	}
+
+	// 只在 GCM 认证通过后登记 nonce：伪造信封不会消耗 nonce，也无法用超长
+	// nonce 预占缓存。并发重放仍由 Use 的原子性兜住。
+	used, err := s.nonces.Use(ctx, envelope.Nonce, s.nonceTTL)
+	if err != nil {
+		return nil, &Error{Code: CodeDecryptFailed, Message: "nonce 校验失败"}
+	}
+	if !used {
+		return nil, &Error{Code: CodeNonceReplay, Message: "请求 nonce 已使用"}
 	}
 	return plain, nil
 }

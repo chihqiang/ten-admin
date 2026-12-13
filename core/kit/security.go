@@ -5,30 +5,38 @@ import (
 	"strings"
 )
 
-// sensitiveJSONKeys 是审计日志中必须脱敏的 JSON 字段。比较时忽略大小写。
+// sensitiveJSONKeys 是审计日志中必须脱敏的 JSON 字段（已去掉下划线和连字符）。
+// 比较时同时做大小写归一并忽略 `_`/`-`，覆盖 camelCase、snake_case、kebab-case。
 var sensitiveJSONKeys = map[string]struct{}{
 	"password":      {},
 	"oldpassword":   {},
 	"newpassword":   {},
 	"token":         {},
 	"refreshtoken":  {},
+	"accesstoken":   {},
+	"idtoken":       {},
 	"secret":        {},
+	"clientsecret":  {},
 	"authorization": {},
+	"codeverifier":  {},
+	"credential":    {},
+	"privatekey":    {},
+	"apikey":        {},
 }
 
 // RedactSensitiveJSON 把 JSON 中的密码、令牌等敏感字段替换为 "***"。
-// 非 JSON 或解析失败时原样返回，避免影响审计内容。
+// 解析失败时返回空字符串：无法保证脱敏的内容不应原样写入审计日志。
 func RedactSensitiveJSON(raw string) string {
 	if raw == "" {
 		return ""
 	}
 	var body any
 	if err := json.Unmarshal([]byte(raw), &body); err != nil {
-		return raw
+		return ""
 	}
 	encoded, err := json.Marshal(redactJSONValue(body))
 	if err != nil {
-		return raw
+		return ""
 	}
 	return string(encoded)
 }
@@ -38,7 +46,7 @@ func redactJSONValue(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, item := range typed {
-			if _, sensitive := sensitiveJSONKeys[strings.ToLower(key)]; sensitive {
+			if sensitiveJSONKey(key) {
 				typed[key] = "***"
 				continue
 			}
@@ -53,4 +61,12 @@ func redactJSONValue(value any) any {
 	default:
 		return value
 	}
+}
+
+// sensitiveJSONKey 归一化字段名后判断是否属于敏感字段。
+func sensitiveJSONKey(key string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(key))
+	normalized = strings.NewReplacer("_", "", "-", "").Replace(normalized)
+	_, ok := sensitiveJSONKeys[normalized]
+	return ok
 }
