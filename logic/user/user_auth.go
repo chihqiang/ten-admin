@@ -215,6 +215,8 @@ func (l *UserAuthLogic) Login(ctx context.Context, req *UserLoginRequest, meta U
 	if !hash.BcryptMatch(user.Password, req.Password) {
 		return nil, ErrUserInvalidCredentials
 	}
+	// 旧哈希 cost 偏低时，登录成功后静默升级。
+	l.passwords.RehashUserIfNeeded(ctx, &user, req.Password)
 	if user.Status != model.StatusEnabled {
 		return nil, ErrUserDisabled
 	}

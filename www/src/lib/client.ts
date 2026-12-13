@@ -65,6 +65,9 @@ const REFRESH_LOCK_KEY = "ten-admin-www:refresh-lock";
 const REFRESH_LOCK_TTL_MS = 20_000;
 const REFRESH_LOCK_WAIT_MS = 100;
 
+/** 单次请求超时，避免弱网下请求永久挂起。 */
+const REQUEST_TIMEOUT_MS = 15_000;
+
 /** 用户端 HTTP 客户端。 */
 export class TenClient {
   readonly baseUrl =
@@ -132,7 +135,11 @@ export class TenClient {
     const token = authStorage.token();
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
-    const response = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers,
+      signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
 
     if (response.status === 401 && !settings.skipAuthRefresh) {
       const result = retry ? await this.refreshSession() : "unauthorized";
@@ -173,7 +180,11 @@ export class TenClient {
     const token = authStorage.token();
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
-    const response = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers,
+      signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
 
     if (response.status === 401 && !settings.skipAuthRefresh) {
       const result = retry ? await this.refreshSession() : "unauthorized";
@@ -252,6 +263,7 @@ export class TenClient {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body,
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         // 400/401 表示刷新令牌本身无效；其余非 2xx 视为暂时性故障。
         if (response.status === 400 || response.status === 401) return "unauthorized";
@@ -316,7 +328,10 @@ export class TenClient {
   private async getPublicKey(): Promise<PublicKeyInfo> {
     if (this.publicKey) return this.publicKey;
     if (!this.loadingKey) {
-      this.loadingKey = fetch(`${this.baseUrl}/security/keys`, { headers: { Accept: "application/json" } })
+      this.loadingKey = fetch(`${this.baseUrl}/security/keys`, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
         .then(async (response) => {
           if (!response.ok) throw new Error("无法获取请求加密公钥");
           const payload = (await response.json()) as { data?: PublicKeyInfo[] };

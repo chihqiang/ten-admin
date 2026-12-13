@@ -18,6 +18,7 @@ const emit = defineEmits<{ "update:modelValue": [value: RegionValue] }>();
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
 const loading = ref(false);
+const error = ref("");
 const provinces = ref<Region[]>([]);
 const cities = ref<Region[]>([]);
 const districts = ref<Region[]>([]);
@@ -45,8 +46,11 @@ function closeOnEscape(event: KeyboardEvent) {
 async function loadProvinces() {
   if (provinces.value.length) return;
   loading.value = true;
+  error.value = "";
   try {
     provinces.value = await regionApi.children("0");
+  } catch {
+    error.value = "行政区划加载失败，请重试";
   } finally {
     loading.value = false;
   }
@@ -60,9 +64,12 @@ async function loadCities(code: string) {
   }
   if (loadedProvince === code && cities.value.length) return;
   loading.value = true;
+  error.value = "";
   try {
     cities.value = await regionApi.children(code);
     loadedProvince = code;
+  } catch {
+    error.value = "城市加载失败，请重试";
   } finally {
     loading.value = false;
   }
@@ -76,17 +83,31 @@ async function loadDistricts(code: string) {
   }
   if (loadedCity === code && districts.value.length) return;
   loading.value = true;
+  error.value = "";
   try {
     districts.value = await regionApi.children(code);
     loadedCity = code;
+  } catch {
+    error.value = "区县加载失败，请重试";
   } finally {
     loading.value = false;
   }
 }
 
+/** 加载失败后重试整条链路。 */
+async function retry() {
+  provinces.value = [];
+  cities.value = [];
+  districts.value = [];
+  loadedProvince = "";
+  loadedCity = "";
+  await ensureValue(props.modelValue);
+}
+
 /** 根据当前值补齐省市区列表。 */
 async function ensureValue(value: RegionValue) {
   await loadProvinces();
+  if (!provinces.value.length) return;
   if (value.provinceCode) await loadCities(value.provinceCode);
   if (value.cityCode) await loadDistricts(value.cityCode);
 }
@@ -172,6 +193,10 @@ onBeforeUnmount(() => {
         <div class="flex items-center justify-between border-b border-ink-50 px-2.5 py-1.5 text-[10px] text-ink-400">
           <span class="tech-label text-ink-300">region selector</span>
           <Loader2 v-if="loading" class="size-3 animate-spin text-brand-500" />
+        </div>
+        <div v-if="error" class="flex items-center justify-between gap-2 border-b border-red-100 bg-red-50 px-2.5 py-1.5 text-[10px] text-red-600">
+          <span>{{ error }}</span>
+          <button type="button" class="underline" @click="retry">重试</button>
         </div>
         <div class="grid grid-cols-3 divide-x divide-ink-50">
           <div class="min-w-0">

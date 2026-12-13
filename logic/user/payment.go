@@ -317,17 +317,36 @@ func (s *PaymentLogic) CloseByBiz(ctx context.Context, bizType string, bizID int
 }
 
 // MarkPaidByBiz 把业务单对应的待支付意图标记为已支付。
+// 渠道上报金额必须与意图应收金额一致，避免回调金额把汇总写乱。
 func (s *PaymentLogic) MarkPaidByBiz(ctx context.Context, bizType string, bizID, amount int64) error {
 	if bizType == "" || bizID <= 0 || amount <= 0 {
 		return nil
 	}
 	now := s.now()
-	return s.db.WithContext(ctx).Model(&model.PaymentIntent{}).
-		Where("biz_type = ? AND biz_id = ? AND status IN ?", bizType, bizID,
-			[]string{model.PaymentIntentPending, model.PaymentIntentPaying}).
+	result := s.db.WithContext(ctx).Model(&model.PaymentIntent{}).
+		Where("biz_type = ? AND biz_id = ? AND status IN ? AND amount = ?", bizType, bizID,
+			[]string{model.PaymentIntentPending, model.PaymentIntentPaying}, amount).
 		Updates(map[string]any{
 			"status": model.PaymentIntentPaid, "paid_amount": amount, "paid_at": now,
-		}).Error
+		})
+	if result.Error != nil {
+		return fmt.Errorf("payment: 标记支付意图失败: %w", result.Error)
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	// 没有更新成功：区分“本来就没有待支付意图”（幂等）和“金额不一致”。
+	var exists int64
+	if err := s.db.WithContext(ctx).Model(&model.PaymentIntent{}).
+		Where("biz_type = ? AND biz_id = ? AND status IN ?", bizType, bizID,
+			[]string{model.PaymentIntentPending, model.PaymentIntentPaying}).
+		Count(&exists).Error; err != nil {
+		return fmt.Errorf("payment: 查询支付意图失败: %w", err)
+	}
+	if exists > 0 {
+		return commonlogic.ErrInvalidAmount
+	}
+	return nil
 }
 
 // PayBalance 使用余额支付 token 对应的支付意图。

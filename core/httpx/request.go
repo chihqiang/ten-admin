@@ -55,11 +55,12 @@ func QueryStatusParam(r *http.Request, name string) (int8, bool) {
 	}
 }
 
-// QueryTime 使用 ten-go 的时间转换解析 RFC3339、日期时间、日期或 Unix 时间戳。
-// 没有时区的值按 UTC 解析。
+// QueryTime 解析 RFC3339、日期时间、日期或 Unix 时间戳。
+// 解析规则复用 ten-go 的 cast：无时区的值按 UTC 解析；空值返回零值，
+// 表示该筛选条件未传，非法值返回错误。
 func QueryTime(r *http.Request, name string) (time.Time, error) {
 	value := rest.QueryParamValue(r, name)
-	if value.IsEmpty() {
+	if value.IsEmpty() || strings.TrimSpace(value.String()) == "" {
 		return time.Time{}, nil
 	}
 	parsed, err := value.Time()

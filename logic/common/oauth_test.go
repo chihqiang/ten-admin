@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/chihqiang/ten-go/core/orm"
+	"github.com/chihqiang/ten-go/rest/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"chihqiang/ten-admin/config"
 	"chihqiang/ten-admin/core/repository/oauth"
 	"chihqiang/ten-admin/database"
 	"chihqiang/ten-admin/model"
@@ -49,6 +51,8 @@ func TestAuthorizeAccount(t *testing.T) {
 	require.ErrorIs(t, err, ErrConsentRequired)
 	assert.Equal(t, []string{"account:profile", "account:email"}, result.Scopes)
 
+	// 服务端签发确认令牌后，客户端必须原样带回才能完成授权。
+	request.ConsentToken = result.ConsentToken
 	request.Consented = true
 	result, err = logic.Authorize(context.Background(), request)
 	require.NoError(t, err)
@@ -153,4 +157,29 @@ func TestRefreshFiltersScopesAndKeepsFamilyExpiry(t *testing.T) {
 	assert.False(t, rotated.ExpiresAt.After(familyExpires), "单令牌过期时间不能超过令牌族")
 	require.Len(t, rotated.Scopes, 1)
 	assert.Equal(t, "profile", rotated.Scopes[0].Scope)
+}
+
+// TestAuthorizeRejectsForgedConsent 验证直接伪造 consented 但没有服务端令牌会被拒绝。
+func TestAuthorizeRejectsForgedConsent(t *testing.T) {
+	db, err := orm.New(orm.Config{Driver: orm.DriverSQLite, Database: fmt.Sprintf("file:logic_oauth_consent_%d?mode=memory&cache=shared", time.Now().UnixNano())})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = orm.Close(db) })
+	require.NoError(t, database.Migrate(db))
+
+	client := &model.OAuthClient{
+		ClientID: "consent-client", Name: "Consent Client", SubjectTypes: "account",
+		PKCERequired: true, Status: model.StatusEnabled,
+	}
+	require.NoError(t, oauth.NewClientRepository(db).CreateClient(context.Background(), client,
+		[]string{"https://example.com/callback"}, []string{"authorization_code"}, []string{"account:profile"}))
+	logic := NewOAuthLogic(&svc.ServiceContext{DB: db, Config: config.Config{JWT: config.JWT{Config: token.Config{Secret: "consent-test-secret"}}}})
+
+	_, err = logic.Authorize(context.Background(), AuthorizeRequest{
+		ClientID: "consent-client", RedirectURI: "https://example.com/callback",
+		ResponseType: "code", Scope: "account:profile",
+		CodeChallenge: "challenge", CodeChallengeMethod: "S256",
+		SubjectType: model.OAuthSubjectAccount, SubjectID: 1,
+		Consented: true,
+	})
+	require.ErrorIs(t, err, ErrConsentRequired)
 }

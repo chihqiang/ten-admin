@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -149,8 +150,15 @@ func (h *AccountSessionHandler) ensureAccountInScope(ctx context.Context, operat
 	if err != nil {
 		return err
 	}
-	if all || slices.Contains(ids, targetID) {
-		return nil
+	if !all && !slices.Contains(ids, targetID) {
+		return ErrSessionNotFound
 	}
-	return ErrSessionNotFound
+	// 数据范围之外还要校验角色上限：低权限管理员不能强制下线超级管理员。
+	if err := h.authz.EnsureCanManageAccount(ctx, operatorID, targetID); err != nil {
+		if errors.Is(err, authz.ErrSuperRoleProtected) || errors.Is(err, authz.ErrGrantExceedsOperator) {
+			return ErrSessionNotFound
+		}
+		return err
+	}
+	return nil
 }

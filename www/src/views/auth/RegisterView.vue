@@ -26,8 +26,8 @@ async function loadCaptcha() {
   try {
     await site.load();
     if (site.captchaEnabled) captcha.value = await authApi.captcha();
-  } catch {
-    
+  } catch (err) {
+    toast.error("验证码加载失败", err instanceof ApiError ? err.message : "请稍后重试");
   }
 }
 

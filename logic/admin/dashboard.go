@@ -137,10 +137,8 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 	if err != nil {
 		return nil, err
 	}
-	visibleIDs, err := l.visibleAccountIDs(ctx, predicate, all)
-	if err != nil {
-		return nil, err
-	}
+	// 用子查询做半连接，避免把可见账号 ID 全量读进内存。
+	visibleAccounts := predicate.AccountsQuery(l.db.WithContext(ctx))
 
 	accounts, err := l.countAccounts(ctx, predicate, all)
 	if err != nil {
@@ -162,7 +160,7 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 	if err != nil {
 		return nil, fmt.Errorf("dashboard: 统计菜单失败: %w", err)
 	}
-	attachments, err := l.countByAccounts(ctx, &model.Attachment{}, "uploader_id", visibleIDs, all, "uploader_type = ?", model.UploaderTypeAccount)
+	attachments, err := l.countByAccounts(ctx, &model.Attachment{}, "uploader_id", visibleAccounts, all, "uploader_type = ?", model.UploaderTypeAccount)
 	if err != nil {
 		return nil, fmt.Errorf("dashboard: 统计附件失败: %w", err)
 	}
@@ -174,7 +172,7 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 	if err != nil {
 		return nil, fmt.Errorf("dashboard: 统计启用任务失败: %w", err)
 	}
-	online, err := l.countByAccounts(ctx, &model.Session{}, "subject_id", visibleIDs, all,
+	online, err := l.countByAccounts(ctx, &model.Session{}, "subject_id", visibleAccounts, all,
 		"subject_type = ? AND expires_at > ?", model.SessionSubjectAccount, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("dashboard: 统计在线会话失败: %w", err)
@@ -191,7 +189,7 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 		return nil, fmt.Errorf("dashboard: 统计今日登录用户失败: %w", err)
 	}
 
-	trend, today, err := l.loginTrend(ctx, 7, visibleIDs, all)
+	trend, today, err := l.loginTrend(ctx, 7, visibleAccounts, all)
 	if err != nil {
 		return nil, err
 	}
@@ -202,12 +200,8 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 		return nil, err
 	} else if can {
 		query := l.db.WithContext(ctx).Order("id DESC").Limit(10)
-		if !all {
-			if len(visibleIDs) == 0 {
-				query = query.Where("1 = 0")
-			} else {
-				query = query.Where("account_id IN ?", visibleIDs)
-			}
+		if !all && visibleAccounts != nil {
+			query = query.Where("account_id IN (?)", visibleAccounts)
 		}
 		if err := query.Find(&operations).Error; err != nil {
 			return nil, fmt.Errorf("dashboard: 查询最近操作失败: %w", err)
@@ -225,12 +219,8 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 		return nil, err
 	} else if can {
 		query := l.db.WithContext(ctx).Order("id DESC").Limit(10)
-		if !all {
-			if len(visibleIDs) == 0 {
-				query = query.Where("1 = 0")
-			} else {
-				query = query.Where("account_id IN ?", visibleIDs)
-			}
+		if !all && visibleAccounts != nil {
+			query = query.Where("account_id IN (?)", visibleAccounts)
 		}
 		if err := query.Find(&logins).Error; err != nil {
 			return nil, fmt.Errorf("dashboard: 查询最近登录失败: %w", err)
@@ -324,19 +314,6 @@ func (l *DashboardLogic) scope(ctx context.Context, operatorID int64) (bool, aut
 	return predicate.All, predicate, nil
 }
 
-// visibleAccountIDs 把数据范围展开为可见账号 ID；all 为真时返回 nil。
-func (l *DashboardLogic) visibleAccountIDs(ctx context.Context, predicate authz.Predicate, all bool) ([]int64, error) {
-	if all {
-		return nil, nil
-	}
-	var ids []int64
-	if err := predicate.FilterAccounts(l.db.WithContext(ctx).Model(&model.Account{})).
-		Pluck("id", &ids).Error; err != nil {
-		return nil, fmt.Errorf("dashboard: 查询可见账号失败: %w", err)
-	}
-	return ids, nil
-}
-
 // can 在 authorizer 缺失时放行，便于不依赖授权器的单元测试。
 func (l *DashboardLogic) can(ctx context.Context, operatorID int64, perm string) (bool, error) {
 	if l.authz == nil {
@@ -396,8 +373,8 @@ func (l *DashboardLogic) countDepts(ctx context.Context, predicate authz.Predica
 
 // countByAccounts 统计按账号归属的资源。all 为真时不加限制；可见账号为空
 // 时直接返回 0，避免拼出 IN () 或误统计。
-func (l *DashboardLogic) countByAccounts(ctx context.Context, entity any, column string, ids []int64, all bool, where string, args ...any) (int64, error) {
-	if !all && len(ids) == 0 {
+func (l *DashboardLogic) countByAccounts(ctx context.Context, entity any, column string, sub *gorm.DB, all bool, where string, args ...any) (int64, error) {
+	if !all && sub == nil {
 		return 0, nil
 	}
 	query := l.db.WithContext(ctx).Model(entity)
@@ -405,7 +382,7 @@ func (l *DashboardLogic) countByAccounts(ctx context.Context, entity any, column
 		query = query.Where(where, args...)
 	}
 	if !all {
-		query = query.Where(column+" IN ?", ids)
+		query = query.Where(column+" IN (?)", sub)
 	}
 	var count int64
 	if err := query.Count(&count).Error; err != nil {
@@ -428,7 +405,7 @@ func (l *DashboardLogic) count(ctx context.Context, entity any, where string, ar
 
 // loginTrend 返回最近 days 天（含今天）的登录趋势与今天统计。
 // 按天在 SQL 中聚合，避免把整段登录日志读进内存。
-func (l *DashboardLogic) loginTrend(ctx context.Context, days int, ids []int64, all bool) ([]LoginTrendPoint, LoginStats, error) {
+func (l *DashboardLogic) loginTrend(ctx context.Context, days int, visibleAccounts *gorm.DB, all bool) ([]LoginTrendPoint, LoginStats, error) {
 	if days <= 0 {
 		days = 7
 	}
@@ -443,12 +420,8 @@ func (l *DashboardLogic) loginTrend(ctx context.Context, days int, ids []int64, 
 		query := l.db.WithContext(ctx).Model(&model.LoginLog{}).
 			Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN success THEN 1 ELSE 0 END), 0) AS success").
 			Where("created_at >= ? AND created_at < ?", dayStart, dayEnd)
-		if !all {
-			if len(ids) == 0 {
-				query = query.Where("1 = 0")
-			} else {
-				query = query.Where("account_id IN ?", ids)
-			}
+		if !all && visibleAccounts != nil {
+			query = query.Where("account_id IN (?)", visibleAccounts)
 		}
 		var row struct {
 			Total   int64

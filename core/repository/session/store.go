@@ -149,18 +149,22 @@ func (s *Store) revokeByID(ctx context.Context, subject subjectSpec, sid string)
 }
 
 func (s *Store) revokeAll(ctx context.Context, subject subjectSpec, subjectID int64) error {
-	var ids []string
-	if err := s.db.WithContext(ctx).Model(&model.Session{}).
-		Where("subject_type = ? AND subject_id = ?", subject.subjectType, subjectID).
-		Pluck("id", &ids).Error; err != nil {
-		return fmt.Errorf("session: 查询会话失败: %w", err)
-	}
-	if err := s.db.WithContext(ctx).
-		Where("subject_type = ? AND subject_id = ?", subject.subjectType, subjectID).
-		Delete(&model.Session{}).Error; err != nil {
-		return fmt.Errorf("session: 清理会话失败: %w", err)
-	}
-	return s.Refresh.DeleteBySessions(ctx, subject.subjectType, ids)
+	// 查 ID、删会话、删刷新历史必须原子完成；否则并发登录可能留下
+	// “会话已删但 refresh 历史还在”或反过来的状态。
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ids []string
+		if err := tx.Model(&model.Session{}).
+			Where("subject_type = ? AND subject_id = ?", subject.subjectType, subjectID).
+			Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("session: 查询会话失败: %w", err)
+		}
+		if err := tx.
+			Where("subject_type = ? AND subject_id = ?", subject.subjectType, subjectID).
+			Delete(&model.Session{}).Error; err != nil {
+			return fmt.Errorf("session: 清理会话失败: %w", err)
+		}
+		return NewRefreshStore(tx).DeleteBySessions(ctx, subject.subjectType, ids)
+	})
 }
 
 func (s *Store) setRefresh(ctx context.Context, subject subjectSpec, sid, tokenHash string, expiresAt time.Time) error {

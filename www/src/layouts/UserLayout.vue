@@ -100,7 +100,7 @@ async function logout() {
 
     <Transition enter-active-class="transition duration-200" enter-from-class="opacity-0" leave-active-class="transition duration-150" leave-to-class="opacity-0">
       <div v-if="sidebarOpen" class="fixed inset-0 z-50 bg-ink-950/40 backdrop-blur-sm lg:hidden" @click.self="sidebarOpen = false">
-        <div class="h-full w-72 bg-white p-4 shadow-2xl">
+        <div class="h-full w-72 bg-white p-4 shadow-2xl" role="dialog" aria-modal="true" aria-label="导航菜单" tabindex="-1" @keydown.esc="sidebarOpen = false">
           <div class="flex items-center justify-between">
             <BrandMark />
             <button class="grid size-9 place-items-center rounded-lg text-ink-400 hover:bg-ink-100" @click="sidebarOpen = false"><X class="size-5" /></button>

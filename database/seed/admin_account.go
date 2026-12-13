@@ -36,7 +36,7 @@ func (s *AdminAccount) Run(ctx context.Context, database *gorm.DB) error {
 		return fmt.Errorf("admin.password 为空：请通过 ADMIN_PASSWORD 设置初始管理员密码")
 	}
 
-	encoded, err := hash.BcryptHashDefault(s.Admin.Password)
+	encoded, err := hash.BcryptHash(s.Admin.Password, 12)
 	if err != nil {
 		return fmt.Errorf("加密初始密码失败: %w", err)
 	}

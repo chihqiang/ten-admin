@@ -92,9 +92,15 @@ export function TenUIFormDialog({ open, onOpenChange, form, row, preset, onSaved
           {fields.filter((field) => isVisible(field, values)).map((field) => {
             const key = String(field.props?.field ?? "");
             const label = String(field.props?.label ?? key);
+            const labelId = `tenui-field-${key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
             return (
-              <div key={key} className={field.type === "textarea" ? "grid gap-2 sm:col-span-2" : "grid gap-2"}>
-                <Label>{label}{field.props?.required ? <span className="text-destructive"> *</span> : null}</Label>
+              <div
+                key={key}
+                role="group"
+                aria-labelledby={labelId}
+                className={field.type === "textarea" ? "grid gap-2 sm:col-span-2" : "grid gap-2"}
+              >
+                <Label id={labelId}>{label}{field.props?.required ? <span className="text-destructive"> *</span> : null}</Label>
                 <FieldInput
                   field={field}
                   rowId={row?.id}

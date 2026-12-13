@@ -66,6 +66,8 @@ func NewScheduler(database *gorm.DB, handlers *Handlers, cfg Config) *Scheduler 
 
 // Start 启动 cron 并加载启用任务。
 func (s *Scheduler) Start() {
+	// 进程重启后，上次执行到一半的记录会永远停在 running；启动时先标记失败。
+	s.recoverInterruptedRuns(context.Background())
 	s.cron.Start()
 	ctx := context.Background()
 	s.Reload(ctx)
@@ -75,7 +77,22 @@ func (s *Scheduler) Start() {
 // Stop 停止调度并等待正在执行的任务结束。
 func (s *Scheduler) Stop() {
 	s.cancel()
+	// 底层 scheduler.Stop 会等待运行中的任务，最多 10 秒。
 	s.cron.Stop()
+}
+
+// recoverInterruptedRuns 把进程重启前遗留的 running 记录标记为失败。
+func (s *Scheduler) recoverInterruptedRuns(ctx context.Context) {
+	cutoff := time.Now().Add(-5 * time.Minute)
+	if err := s.db.WithContext(ctx).Model(&model.TaskRun{}).
+		Where("status = ? AND started_at < ?", "running", cutoff).
+		Updates(map[string]any{
+			"status":      "failed",
+			"message":     "进程重启，执行被中断",
+			"finished_at": time.Now(),
+		}).Error; err != nil {
+		logger.WarnCtx(ctx, "task: 恢复中断执行记录失败", logger.Err(err))
+	}
 }
 
 // Reload 重新加载启用任务。任务增删改后调用。
@@ -93,7 +110,8 @@ func (s *Scheduler) Reload(ctx context.Context) {
 		jobs[taskID] = corescheduler.Job{
 			Expr: task.CronExpr,
 			Run: func() {
-				if _, err := s.run(context.Background(), taskID, "cron", nil); err != nil && !errors.Is(err, ErrRunning) {
+				// 使用可取消的 execCtx：进程关闭时数据库操作也能及时退出。
+				if _, err := s.run(s.execCtx, taskID, "cron", nil); err != nil && !errors.Is(err, ErrRunning) {
 					logger.Warn("task: cron 执行失败", logger.Int64("task_id", taskID), logger.Err(err))
 				}
 			},

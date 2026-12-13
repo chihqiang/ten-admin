@@ -3,6 +3,7 @@
 import { computed, onMounted, ref } from "vue";
 import { ChevronLeft, ChevronRight, Coins, Loader2, ReceiptText, Wallet } from "@lucide/vue";
 
+import ErrorBanner from "@/components/ui/ErrorBanner.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
 import { AssetType, assetApi } from "@/api/assets";
 import { ApiError } from "@/lib/client";
@@ -22,17 +23,20 @@ const size = 10;
 const total = ref(0);
 const logs = ref<AssetLog[]>([]);
 const loading = ref(true);
+const error = ref("");
 const pages = computed(() => Math.max(1, Math.ceil(total.value / size)));
 
 /** 加载当前筛选条件下的流水。 */
 async function load() {
   loading.value = true;
+  error.value = "";
   try {
     const result = await assetApi.list(page.value, size, filter.value === 0 ? undefined : (filter.value as AssetType));
     logs.value = result.list;
     total.value = result.total;
-  } catch (error) {
-    toast.error("流水加载失败", error instanceof ApiError ? error.message : "请稍后重试");
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : "流水加载失败，请重试";
+    toast.error("流水加载失败", err instanceof ApiError ? err.message : "请稍后重试");
   } finally {
     loading.value = false;
   }
@@ -65,6 +69,8 @@ onMounted(load);
 <template>
   <div class="space-y-5">
     <PageHeader kicker="/ assets /" title="资产流水" description="查看余额和积分的每一次变动记录。" />
+
+    <ErrorBanner v-if="error" :message="error" @retry="load" />
 
     <section class="card p-4">
       <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">

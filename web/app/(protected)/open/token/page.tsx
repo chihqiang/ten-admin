@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { listOAuthRefreshTokens, listOAuthTokens, revokeOAuthRefreshToken, revokeOAuthToken } from "@/api/oauth-grants";
 import type { OAuthRefreshTokenItem, OAuthTokenItem } from "@/api/oauth-grants";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { DataPagination } from "@/components/common/data-pagination";
 import { FilterBar } from "@/components/common/filter-bar";
 import { ListPage } from "@/components/common/list-page";
 import { PageHeader } from "@/components/common/page-header";
@@ -25,11 +26,13 @@ export default function OAuthTokenPage() {
   const canRevoke = usePermission(PERMISSIONS.oauthTokenRevoke);
   const [kind, setKind] = useState<"access" | "refresh">("access");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
   const [accessTarget, setAccessTarget] = useState<OAuthTokenItem | null>(null);
   const [refreshTarget, setRefreshTarget] = useState<OAuthRefreshTokenItem | null>(null);
 
-  const access = useQuery({ queryKey: ["oauth-tokens", search], queryFn: () => listOAuthTokens({ page: 1, size: 100, keyword: search || undefined }), enabled: kind === "access" });
-  const refresh = useQuery({ queryKey: ["oauth-refresh-tokens", search], queryFn: () => listOAuthRefreshTokens({ page: 1, size: 100, keyword: search || undefined }), enabled: kind === "refresh" });
+  const access = useQuery({ queryKey: ["oauth-tokens", page, size, search], queryFn: () => listOAuthTokens({ page, size, keyword: search || undefined }), enabled: kind === "access" });
+  const refresh = useQuery({ queryKey: ["oauth-refresh-tokens", page, size, search], queryFn: () => listOAuthRefreshTokens({ page, size, keyword: search || undefined }), enabled: kind === "refresh" });
 
   const revokeAccess = useMutation({
     mutationFn: revokeOAuthToken,
@@ -49,10 +52,10 @@ export default function OAuthTokenPage() {
       filters={(
         <FilterBar onReset={() => setSearch("")} resetDisabled={!search}>
           <div className="flex gap-1 rounded-lg border p-1">
-            <Button size="sm" variant={kind === "access" ? "default" : "ghost"} onClick={() => setKind("access")}>访问令牌</Button>
-            <Button size="sm" variant={kind === "refresh" ? "default" : "ghost"} onClick={() => setKind("refresh")}>刷新令牌</Button>
+            <Button size="sm" variant={kind === "access" ? "default" : "ghost"} onClick={() => { setKind("access"); setPage(1); }}>访问令牌</Button>
+            <Button size="sm" variant={kind === "refresh" ? "default" : "ghost"} onClick={() => { setKind("refresh"); setPage(1); }}>刷新令牌</Button>
           </div>
-          <SearchInput value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索客户端 ID" containerClassName="w-full sm:w-72" />
+          <SearchInput value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="搜索客户端 ID" containerClassName="w-full sm:w-72" />
         </FilterBar>
       )}
     >
@@ -62,6 +65,7 @@ export default function OAuthTokenPage() {
             <TableHeader><TableRow><TableHead>主体</TableHead><TableHead>客户端</TableHead><TableHead>Scope</TableHead><TableHead>状态</TableHead><TableHead>过期时间</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
             <TableBody>
               {access.isPending ? <TableRow><TableCell colSpan={6} className="text-muted-foreground py-8 text-center">加载中...</TableCell></TableRow>
+                : access.isError ? <TableRow><TableCell colSpan={6} className="text-destructive py-8 text-center">加载失败，<button type="button" className="underline" onClick={() => void access.refetch()}>重试</button></TableCell></TableRow>
                 : (access.data?.list ?? []).length === 0 ? <TableRow><TableCell colSpan={6} className="text-muted-foreground py-8 text-center">暂无访问令牌</TableCell></TableRow>
                 : access.data?.list.map((item) => (
                   <TableRow key={item.id}>
@@ -80,6 +84,7 @@ export default function OAuthTokenPage() {
             <TableHeader><TableRow><TableHead>主体</TableHead><TableHead>客户端</TableHead><TableHead>Scope</TableHead><TableHead>状态</TableHead><TableHead>过期时间</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
             <TableBody>
               {refresh.isPending ? <TableRow><TableCell colSpan={6} className="text-muted-foreground py-8 text-center">加载中...</TableCell></TableRow>
+                : refresh.isError ? <TableRow><TableCell colSpan={6} className="text-destructive py-8 text-center">加载失败，<button type="button" className="underline" onClick={() => void refresh.refetch()}>重试</button></TableCell></TableRow>
                 : (refresh.data?.list ?? []).length === 0 ? <TableRow><TableCell colSpan={6} className="text-muted-foreground py-8 text-center">暂无刷新令牌</TableCell></TableRow>
                 : refresh.data?.list.map((item) => (
                   <TableRow key={item.id}>
@@ -95,6 +100,7 @@ export default function OAuthTokenPage() {
           </Table>
         )}
       </CardContent></Card>
+      <DataPagination page={page} size={size} total={query.data?.total ?? 0} isFetching={query.isFetching} onPageChange={setPage} onSizeChange={(next) => { setSize(next); setPage(1); }} />
       <ConfirmDialog open={Boolean(accessTarget)} onOpenChange={(next) => { if (!next) setAccessTarget(null); }} title="撤销访问令牌" description={accessTarget ? `确定撤销 ${accessTarget.subjectName || accessTarget.subjectId} 的访问令牌吗？` : undefined} confirmText="撤销" loading={revokeAccess.isPending} onConfirm={() => { if (accessTarget) revokeAccess.mutate(accessTarget.id); }} />
       <ConfirmDialog open={Boolean(refreshTarget)} onOpenChange={(next) => { if (!next) setRefreshTarget(null); }} title="撤销刷新令牌" description={refreshTarget ? `确定撤销 ${refreshTarget.subjectName || refreshTarget.subjectId} 的刷新令牌吗？` : undefined} confirmText="撤销" loading={revokeRefresh.isPending} onConfirm={() => { if (refreshTarget) revokeRefresh.mutate(refreshTarget.id); }} />
     </ListPage>

@@ -24,6 +24,7 @@ import type { ProfileResult } from "@/api/auth";
 import { uploadAttachment } from "@/api/attachments";
 import { listSessions } from "@/api/sessions";
 import { ApiError } from "@/lib/client";
+import { resetAuthSession } from "@/lib/session";
 import { ChangePasswordDialog } from "@/components/custom/auth/change-password-dialog";
 import { PasskeySettings } from "@/components/custom/auth/passkey-settings";
 import {
@@ -81,7 +82,6 @@ export default function ProfilePage() {
   const roles = useAuthStore((state) => state.roles);
   const token = useAuthStore((state) => state.token);
   const setAccount = useAuthStore((state) => state.setAccount);
-  const logout = useAuthStore((state) => state.logout);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const canReadSessions = usePermission(PERMISSIONS.sessionList);
@@ -143,7 +143,7 @@ export default function ProfilePage() {
   const logoutAllMutation = useMutation({
     mutationFn: logoutAll,
     onSuccess: () => {
-      logout();
+      resetAuthSession();
       setLogoutAllOpen(false);
       toast.success("已退出全部会话", { description: "请重新登录。" });
       router.replace(ROUTES.login);

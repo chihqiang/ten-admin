@@ -6,40 +6,26 @@ import (
 	"github.com/chihqiang/ten-go/rest"
 
 	"chihqiang/ten-admin/core/httpx"
-	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/core/repository/authz"
 	"chihqiang/ten-admin/core/repository/session"
 	logicadmin "chihqiang/ten-admin/logic/admin"
-)
-
-var (
-	// ErrCaptchaInvalid 表示验证码错误或已过期。
-	ErrCaptchaInvalid = rest.NewStatusError(http.StatusBadRequest, "验证码错误或已过期")
-	// ErrCaptchaDisabled 表示验证码未启用。
-	ErrCaptchaDisabled = rest.NewStatusError(http.StatusNotFound, "验证码未启用")
-	// ErrCaptchaRateLimited 表示验证码生成请求过于频繁。
-	ErrCaptchaRateLimited = rest.NewStatusError(http.StatusTooManyRequests, "验证码请求过于频繁，请稍后再试")
+	commonlogic "chihqiang/ten-admin/logic/common"
 )
 
 // AuthHandler 处理认证相关接口。
 type AuthHandler struct {
-	auth           *logicadmin.AuthLogic
-	clientIP       *httpx.IPResolver
-	captcha        *kit.CaptchaService
-	captchaEnabled bool
+	auth     *logicadmin.AuthLogic
+	clientIP *httpx.IPResolver
+	captcha  *commonlogic.CaptchaLogic
 }
 
 // NewAuthHandler 创建 AuthHandler。resolver 为 nil 时只使用 TCP 对端地址。
 func NewAuthHandler(
 	auth *logicadmin.AuthLogic,
 	resolver *httpx.IPResolver,
-	captchaService *kit.CaptchaService,
-	captchaEnabled bool,
+	captcha *commonlogic.CaptchaLogic,
 ) *AuthHandler {
-	return &AuthHandler{
-		auth: auth, clientIP: resolver, captcha: captchaService,
-		captchaEnabled: captchaEnabled,
-	}
+	return &AuthHandler{auth: auth, clientIP: resolver, captcha: captcha}
 }
 
 // Login 处理 POST /api/v1/auth/login。
@@ -50,11 +36,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	if h.captchaEnabled {
-		if h.captcha == nil || !h.captcha.Verify(ctx, req.CaptchaID, req.CaptchaCode) {
-			_ = rest.ErrorJSONCtx(ctx, w, ErrCaptchaInvalid)
-			return
-		}
+	if h.captcha != nil && !h.captcha.Verify(ctx, req.CaptchaID, req.CaptchaCode) {
+		_ = rest.ErrorJSONCtx(ctx, w, commonlogic.ErrCaptchaInvalid)
+		return
 	}
 
 	result, err := h.auth.LoginWithMeta(ctx, &req, logicadmin.LoginMeta{
@@ -67,25 +51,6 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = rest.OkJSONCtx(ctx, w, result)
-}
-
-// Captcha 处理 GET /api/v1/auth/captcha，生成登录验证码。
-func (h *AuthHandler) Captcha(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if !h.captchaEnabled || h.captcha == nil {
-		_ = rest.ErrorJSONCtx(ctx, w, ErrCaptchaDisabled)
-		return
-	}
-	if !h.auth.AllowCaptcha(ctx, h.clientIP.ClientIP(r)) {
-		_ = rest.ErrorJSONCtx(ctx, w, ErrCaptchaRateLimited)
-		return
-	}
-	challenge, err := h.captcha.Generate(ctx)
-	if err != nil {
-		_ = rest.ErrorJSONCtx(ctx, w, err)
-		return
-	}
-	_ = rest.OkJSONCtx(ctx, w, challenge)
 }
 
 // Refresh 处理 POST /api/v1/auth/refresh，轮换刷新令牌并签发新的访问 token。

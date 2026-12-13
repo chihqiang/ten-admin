@@ -6,41 +6,22 @@ import (
 	"github.com/chihqiang/ten-go/rest"
 
 	"chihqiang/ten-admin/core/httpx"
-	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/core/repository/session"
+	commonlogic "chihqiang/ten-admin/logic/common"
 	logicuser "chihqiang/ten-admin/logic/user"
 	"chihqiang/ten-admin/svc"
 )
 
 // UserAuthHandler 处理 C 端用户认证接口。
 type UserAuthHandler struct {
-	auth           *logicuser.UserAuthLogic
-	clientIP       *httpx.IPResolver
-	captcha        *kit.CaptchaService
-	captchaEnabled bool
+	auth     *logicuser.UserAuthLogic
+	clientIP *httpx.IPResolver
+	captcha  *commonlogic.CaptchaLogic
 }
 
 // NewUserAuthHandler 创建 UserAuthHandler。
-func NewUserAuthHandler(auth *logicuser.UserAuthLogic, core *svc.ServiceContext) *UserAuthHandler {
-	return &UserAuthHandler{
-		auth: auth, clientIP: core.IPResolver, captcha: core.Captcha,
-		captchaEnabled: core.Config.Security.Captcha.Enabled,
-	}
-}
-
-// Captcha 处理 GET /api/v1/user/auth/captcha。
-func (h *UserAuthHandler) Captcha(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if !h.captchaEnabled || h.captcha == nil {
-		_ = rest.ErrorJSONCtx(ctx, w, rest.NewStatusError(http.StatusNotFound, "验证码未启用"))
-		return
-	}
-	challenge, err := h.captcha.Generate(ctx)
-	if err != nil {
-		_ = rest.ErrorJSONCtx(ctx, w, err)
-		return
-	}
-	_ = rest.OkJSONCtx(ctx, w, challenge)
+func NewUserAuthHandler(auth *logicuser.UserAuthLogic, core *svc.ServiceContext, captcha *commonlogic.CaptchaLogic) *UserAuthHandler {
+	return &UserAuthHandler{auth: auth, clientIP: core.IPResolver, captcha: captcha}
 }
 
 // Login 处理 POST /api/v1/user/auth/login。
@@ -51,11 +32,9 @@ func (h *UserAuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	if h.captchaEnabled {
-		if h.captcha == nil || !h.captcha.Verify(ctx, req.CaptchaID, req.CaptchaCode) {
-			_ = rest.ErrorJSONCtx(ctx, w, rest.NewStatusError(http.StatusBadRequest, "验证码错误或已过期"))
-			return
-		}
+	if h.captcha != nil && !h.captcha.Verify(ctx, req.CaptchaID, req.CaptchaCode) {
+		_ = rest.ErrorJSONCtx(ctx, w, commonlogic.ErrCaptchaInvalid)
+		return
 	}
 	result, err := h.auth.Login(ctx, &req, logicuser.UserLoginMeta{
 		IP: h.clientIP.ClientIP(r), UserAgent: r.UserAgent(),
@@ -75,11 +54,9 @@ func (h *UserAuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	if h.captchaEnabled {
-		if h.captcha == nil || !h.captcha.Verify(ctx, req.CaptchaID, req.CaptchaCode) {
-			_ = rest.ErrorJSONCtx(ctx, w, rest.NewStatusError(http.StatusBadRequest, "验证码错误或已过期"))
-			return
-		}
+	if h.captcha != nil && !h.captcha.Verify(ctx, req.CaptchaID, req.CaptchaCode) {
+		_ = rest.ErrorJSONCtx(ctx, w, commonlogic.ErrCaptchaInvalid)
+		return
 	}
 	user, err := h.auth.Register(ctx, &req, logicuser.UserLoginMeta{
 		IP: h.clientIP.ClientIP(r), UserAgent: r.UserAgent(),

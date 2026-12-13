@@ -66,6 +66,8 @@ func (r *Router) registerAttachmentUploads() {
 type Handlers struct {
 	Core                    *svc.ServiceContext
 	AuthHandler             *adminhandler.AuthHandler
+	AdminCaptchaHandler     *commonhandler.CaptchaHandler
+	UserCaptchaHandler      *commonhandler.CaptchaHandler
 	SiteHandler             *commonhandler.SiteHandler
 	OAuthHandler            *commonhandler.OAuthHandler
 	OAuthClientHandler      *adminhandler.OAuthClientHandler
@@ -133,7 +135,11 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 	userCheckin := userlogic.NewCheckinLogic(core)
 
 	// Handler 只依赖对应的 Logic 和核心运行时组件。
-	authHandler := adminhandler.NewAuthHandler(auth, core.IPResolver, core.Captcha, cfg.Security.Captcha.Enabled)
+	adminCaptcha := commonlogic.NewCaptchaLogic(core, core.LoginLimiter)
+	userCaptcha := commonlogic.NewCaptchaLogic(core, core.UserLoginLimiter)
+	adminCaptchaHandler := commonhandler.NewCaptchaHandler(adminCaptcha, core.IPResolver)
+	userCaptchaHandler := commonhandler.NewCaptchaHandler(userCaptcha, core.IPResolver)
+	authHandler := adminhandler.NewAuthHandler(auth, core.IPResolver, adminCaptcha)
 	siteHandler := commonhandler.NewSiteHandler(core)
 	oauthHandler := commonhandler.NewOAuthHandler(core)
 	oauthClientHandler := adminhandler.NewOAuthClientHandler(adminlogic.NewOAuthClientLogic(core))
@@ -142,7 +148,7 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 	userHandler := adminhandler.NewUserHandler(user)
 	userAssetHandler := adminhandler.NewUserAssetHandler(adminUserAsset)
 	myUserAssetHandler := userhandler.NewUserAssetHandler(userAsset)
-	userAuthHandler := userhandler.NewUserAuthHandler(userAuth, core)
+	userAuthHandler := userhandler.NewUserAuthHandler(userAuth, core, userCaptcha)
 	userSessionHandler := adminhandler.NewUserSessionHandler(core.UserSession)
 	roleHandler := adminhandler.NewRoleHandler(role)
 	menuHandler := adminhandler.NewMenuHandler(menu)
@@ -166,7 +172,8 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 
 	app := &Handlers{
 		Core:        core,
-		AuthHandler: authHandler, SiteHandler: siteHandler, OAuthHandler: oauthHandler, OAuthClientHandler: oauthClientHandler, OAuthGrantHandler: oauthGrantHandler, AccountHandler: accountHandler,
+		AuthHandler: authHandler, AdminCaptchaHandler: adminCaptchaHandler, UserCaptchaHandler: userCaptchaHandler,
+		SiteHandler: siteHandler, OAuthHandler: oauthHandler, OAuthClientHandler: oauthClientHandler, OAuthGrantHandler: oauthGrantHandler, AccountHandler: accountHandler,
 		UserHandler: userHandler, UserAssetHandler: userAssetHandler, MyUserAssetHandler: myUserAssetHandler,
 		UserAuthHandler:    userAuthHandler,
 		UserSessionHandler: userSessionHandler, RoleHandler: roleHandler, MenuHandler: menuHandler,

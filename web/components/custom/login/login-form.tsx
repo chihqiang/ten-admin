@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "nextjs-toploader/app";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
@@ -47,14 +47,30 @@ const loginSchema = z.object({
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
+/** 订阅 localStorage 中“记住的账号”的跨标签页变化。 */
+function subscribeRemembered(callback: () => void) {
+  window.addEventListener("storage", callback);
+  return () => window.removeEventListener("storage", callback);
+}
+
+/** 读取记住的账号；服务端渲染返回空字符串。 */
+function readRememberedUsername() {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(REMEMBERED_USERNAME_KEY) ?? "";
+}
+
 export function LoginForm({ redirectTo }: { redirectTo?: string } = {}) {
   const router = useRouter();
   const setSession = useAuthStore((state) => state.setSession);
-  const [rememberedUsername] = useState(() => (
-    typeof window === "undefined" ? "" : window.localStorage.getItem(REMEMBERED_USERNAME_KEY) ?? ""
-  ));
-  const [phaseState, setPhase] = useState<"account" | "method" | "password">(rememberedUsername ? "method" : "account");
-  const rememberedAccountRef = useRef(Boolean(rememberedUsername));
+  // 用 useSyncExternalStore 读取 localStorage，服务端快照为空，避免 hydration 不一致。
+  const rememberedUsername = useSyncExternalStore(
+    subscribeRemembered,
+    readRememberedUsername,
+    () => "",
+  );
+  const [phaseState, setPhase] = useState<"account" | "method" | "password">("account");
+  const [dismissedRemembered, setDismissedRemembered] = useState(false);
+  const showRemembered = Boolean(rememberedUsername) && !dismissedRemembered;
   const [showPassword, setShowPassword] = useState(false);
   const [passkeyLoading, setPasskeyLoading] = useState(false);
   const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
@@ -63,19 +79,27 @@ export function LoginForm({ redirectTo }: { redirectTo?: string } = {}) {
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      username: rememberedUsername,
+      username: "",
       password: "",
       remember: true,
       captchaCode: "",
     },
   });
+  useEffect(() => {
+    if (rememberedUsername && !dismissedRemembered) {
+      form.setValue("username", rememberedUsername, { shouldValidate: false });
+    }
+  }, [rememberedUsername, dismissedRemembered, form]);
+
   const watchedUsername = useWatch({ control: form.control, name: "username" });
   const siteConfig = useSiteConfig();
   // 验证码和 Passkey 开关完全以 /site/config 的运行期配置为准。
   const captchaEnabled = Boolean(siteConfig.data?.captchaEnabled);
   const passkeyEnabled = Boolean(siteConfig.data?.passkeyEnabled);
   // 记住账号时先展示登录方式；配置加载后若 Passkey 关闭，直接进入密码登录。
-  const phase = phaseState === "method" && siteConfig.data && !passkeyEnabled ? "password" : phaseState;
+  const phase = phaseState === "method" && siteConfig.data && !passkeyEnabled
+    ? "password"
+    : phaseState === "account" && showRemembered ? "method" : phaseState;
 
   const loadCaptcha = useCallback(async () => {
     setCaptchaLoading(true);
@@ -206,7 +230,7 @@ export function LoginForm({ redirectTo }: { redirectTo?: string } = {}) {
         variant="ghost"
         size="sm"
         onClick={() => {
-          rememberedAccountRef.current = false;
+          setDismissedRemembered(true);
           setPhase("account");
           form.setValue("password", "");
           form.setValue("captchaCode", "");
@@ -261,7 +285,7 @@ export function LoginForm({ redirectTo }: { redirectTo?: string } = {}) {
                       {...field}
                       onChange={(event) => {
                         field.onChange(event);
-                        rememberedAccountRef.current = false;
+                        setDismissedRemembered(true);
                         form.setValue("password", "");
                         form.setValue("captchaCode", "");
                       }}

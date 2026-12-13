@@ -15,7 +15,9 @@ export function resetAuthSession() {
 }
 
 // 跨标签页刷新锁：同一时刻只允许一个标签页执行刷新令牌轮换。
-/** 刷新锁在 localStorage 中的键。 */
+/** 跨标签页刷新锁的 Web Locks 名称。 */
+const REFRESH_LOCK_NAME = "ten-admin-refresh";
+/** 刷新锁在 localStorage 中的键（Web Locks 不可用时的回退）。 */
 const REFRESH_LOCK_KEY = "ten-admin-refresh-lock";
 /** 刷新锁有效期，避免标签页崩溃后永久占锁。 */
 const LOCK_TTL_MS = 20_000;
@@ -133,6 +135,19 @@ async function acquireLock(): Promise<() => void> {
   throw new ApiError("登录状态校验超时，请重试", 503);
 }
 
+/** 在跨标签页互斥锁内执行刷新；优先使用 Web Locks，旧浏览器回退 localStorage。 */
+async function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request(REFRESH_LOCK_NAME, task);
+  }
+  const release = await acquireLock();
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}
+
 /**
  * 刷新访问令牌。
  *
@@ -147,8 +162,7 @@ export function refreshSession(): Promise<LoginResult> {
     const synced = syncNewerSessionFromStorage();
     if (synced) return synced;
 
-    const release = await acquireLock();
-    try {
+    return withRefreshLock(async () => {
       const afterLock = syncNewerSessionFromStorage();
       if (afterLock) return afterLock;
 
@@ -162,15 +176,15 @@ export function refreshSession(): Promise<LoginResult> {
         { refreshToken },
         { skipAuthRefresh: true },
       );
-      // 等待期间可能已在其他标签页/本标签页登出，不要用旧请求把会话写回来。
-      if (!useAuthStore.getState().refreshToken) {
+      // 等待期间可能已在其他标签页刷新、切换账号或登出；只有当前 refresh token
+      // 仍是本次使用的那一枚时才写回，避免旧响应覆盖新会话。
+      const current = useAuthStore.getState().refreshToken;
+      if (!current || current !== refreshToken) {
         throw new ApiError("登录已过期，请重新登录", 401);
       }
       useAuthStore.getState().updateSession(session);
       return session;
-    } finally {
-      release();
-    }
+    });
   })().finally(() => {
     refreshPromise = null;
   });

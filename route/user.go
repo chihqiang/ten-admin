@@ -27,7 +27,7 @@ func (r *UserRoutes) registerAuth() {
 	api.AddRoute(rest.Route{
 		Method: http.MethodPost, Path: "/user/auth/register", Handler: sc.UserAuthHandler.Register,
 	}, rest.WithRouteMiddleware(decrypt))
-	api.AddRoute(rest.Route{Method: http.MethodGet, Path: "/user/auth/captcha", Handler: sc.UserAuthHandler.Captcha})
+	api.AddRoute(rest.Route{Method: http.MethodGet, Path: "/user/auth/captcha", Handler: sc.UserCaptchaHandler.Generate})
 	api.AddRoute(rest.Route{
 		Method: http.MethodPost, Path: "/user/auth/login", Handler: sc.UserAuthHandler.Login,
 	}, rest.WithRouteMiddleware(decrypt))

@@ -34,9 +34,21 @@ function AuthorizeContent() {
     retry: false,
   });
   const approve = useMutation({
-    mutationFn: () => authorizeOAuth({ ...query, consented: true }),
+    mutationFn: () => authorizeOAuth({
+      ...query,
+      consented: true,
+      consentToken: consent.data?.consentToken,
+    }),
     onSuccess: (result) => {
-      if (result.redirectUrl) window.location.assign(result.redirectUrl);
+      if (result.redirectUrl) {
+        window.location.assign(result.redirectUrl);
+        return;
+      }
+      // 确认令牌过期时会重新要求确认，刷新后让用户再点一次。
+      if (result.consentRequired) {
+        toast.info("授权确认已过期，请重试");
+        void consent.refetch();
+      }
     },
     onError: (error) => {
       toast.error("授权失败", { description: error instanceof ApiError ? error.message : "请稍后重试" });

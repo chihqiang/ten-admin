@@ -246,6 +246,7 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		CodeChallengeMethod string `json:"codeChallengeMethod"`
 		Nonce               string `json:"nonce"`
 		Consented           bool   `json:"consented"`
+		ConsentToken        string `json:"consentToken"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "请求参数无效")
@@ -266,11 +267,13 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		Scope: req.Scope, State: req.State, CodeChallenge: req.CodeChallenge,
 		CodeChallengeMethod: req.CodeChallengeMethod, Nonce: req.Nonce, SessionID: sid,
 		SubjectType: subjectType, SubjectID: uid, Consented: req.Consented,
+		ConsentToken: req.ConsentToken,
 	})
 	if err != nil {
 		if errors.Is(err, commonlogic.ErrConsentRequired) && result != nil {
 			h.writeJSON(w, http.StatusOK, map[string]any{
 				"consentRequired": true, "clientName": result.Client.Name, "scopes": result.Scopes,
+				"consentToken": result.ConsentToken,
 			})
 			return
 		}

@@ -16,6 +16,7 @@ import (
 	"github.com/chihqiang/ten-go/rest"
 	"gorm.io/gorm"
 
+	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/oidc"
 	"chihqiang/ten-admin/core/permission"
 	oauthrepo "chihqiang/ten-admin/core/repository/oauth"
@@ -77,21 +78,23 @@ func NewOAuthClientLogic(core *svc.ServiceContext) *OAuthClientLogic {
 	return &OAuthClientLogic{db: core.DB, clients: oauthrepo.NewClientRepository(core.DB), oidc: core.OIDCSigner}
 }
 
-// ListOAuthClients 返回全部客户端。
-func (l *OAuthClientLogic) ListOAuthClients(ctx context.Context) ([]OAuthClientView, error) {
-	clients, err := l.clients.ListClients(ctx)
+// ListOAuthClients 分页返回客户端，并按页批量补齐关联与计数。
+func (l *OAuthClientLogic) ListOAuthClients(ctx context.Context, page, size int) (*httpx.PageResult[OAuthClientView], error) {
+	page, size = httpx.NormalizePage(page, size, 20)
+	var total int64
+	if err := l.db.WithContext(ctx).Model(&model.OAuthClient{}).Count(&total).Error; err != nil {
+		return nil, err
+	}
+	var clients []model.OAuthClient
+	if err := l.db.WithContext(ctx).Order("id DESC").
+		Offset((page - 1) * size).Limit(size).Find(&clients).Error; err != nil {
+		return nil, err
+	}
+	views, err := l.views(ctx, clients)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]OAuthClientView, 0, len(clients))
-	for _, client := range clients {
-		view, err := l.view(ctx, &client)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, *view)
-	}
-	return result, nil
+	return &httpx.PageResult[OAuthClientView]{List: views, Page: page, Size: size, Total: total}, nil
 }
 
 // CreateOAuthClient 创建客户端，返回一次性的 client_secret。
@@ -195,39 +198,126 @@ func (l *OAuthClientLogic) RotateOAuthSecret(ctx context.Context, clientID strin
 }
 
 func (l *OAuthClientLogic) view(ctx context.Context, client *model.OAuthClient) (*OAuthClientView, error) {
-	redirects, err := l.clients.GetClientRedirectURIs(ctx, client.ClientID)
+	views, err := l.views(ctx, []model.OAuthClient{*client})
 	if err != nil {
 		return nil, err
 	}
-	scopes, err := l.clients.GetClientScopes(ctx, client.ClientID)
-	if err != nil {
+	if len(views) == 0 {
+		return nil, ErrOAuthClientNotFound
+	}
+	return &views[0], nil
+}
+
+// views 按客户端 ID 批量补齐回调地址、scope、grant_type、计数和最近授权时间，
+// 避免列表接口逐客户端查询。
+func (l *OAuthClientLogic) views(ctx context.Context, clients []model.OAuthClient) ([]OAuthClientView, error) {
+	if len(clients) == 0 {
+		return []OAuthClientView{}, nil
+	}
+	ids := make([]string, 0, len(clients))
+	for _, client := range clients {
+		ids = append(ids, client.ClientID)
+	}
+
+	var redirects []model.OAuthClientRedirectURI
+	if err := l.db.WithContext(ctx).Where("client_id IN ?", ids).
+		Order("redirect_uri ASC").Find(&redirects).Error; err != nil {
 		return nil, err
 	}
-	grants, err := l.clients.GetClientGrantTypes(ctx, client.ClientID)
-	if err != nil {
+	var scopes []model.OAuthClientScope
+	if err := l.db.WithContext(ctx).Where("client_id IN ?", ids).
+		Order("scope ASC").Find(&scopes).Error; err != nil {
 		return nil, err
 	}
-	var consentCount, accessCount, refreshCount int64
+	var grants []model.OAuthClientGrantType
+	if err := l.db.WithContext(ctx).Where("client_id IN ?", ids).
+		Order("grant_type ASC").Find(&grants).Error; err != nil {
+		return nil, err
+	}
+
+	type countRow struct {
+		ClientID string `gorm:"column:client_id"`
+		Count    int64  `gorm:"column:count"`
+	}
+	var consentRows []countRow
+	if err := l.db.WithContext(ctx).Model(&model.OAuthConsent{}).
+		Select("client_id, COUNT(*) AS count").Where("client_id IN ?", ids).
+		Group("client_id").Scan(&consentRows).Error; err != nil {
+		return nil, err
+	}
 	now := time.Now()
-	_ = l.db.Model(&model.OAuthConsent{}).Where("client_id = ?", client.ClientID).Count(&consentCount).Error
-	_ = l.db.Model(&model.OAuthAccessToken{}).
-		Where("client_id = ? AND revoked_at IS NULL AND expires_at > ?", client.ClientID, now).Count(&accessCount).Error
-	_ = l.db.Model(&model.OAuthRefreshToken{}).
-		Where("client_id = ? AND revoked_at IS NULL AND rotated_at IS NULL AND expires_at > ?", client.ClientID, now).Count(&refreshCount).Error
-	lastAuthAt := ""
-	var lastConsent model.OAuthConsent
-	if err := l.db.Where("client_id = ?", client.ClientID).Order("id DESC").First(&lastConsent).Error; err == nil {
-		lastAuthAt = lastConsent.CreatedAt.Format("2006-01-02 15:04:05")
+	var accessRows []countRow
+	if err := l.db.WithContext(ctx).Model(&model.OAuthAccessToken{}).
+		Select("client_id, COUNT(*) AS count").
+		Where("client_id IN ? AND revoked_at IS NULL AND expires_at > ?", ids, now).
+		Group("client_id").Scan(&accessRows).Error; err != nil {
+		return nil, err
 	}
-	return &OAuthClientView{
-		ClientID: client.ClientID, Name: client.Name, SecretSet: client.SecretHash != "",
-		RedirectURIs: redirects, Scopes: scopes, GrantTypes: grants,
-		SubjectTypes: strings.Fields(client.SubjectTypes), PKCERequired: client.PKCERequired,
-		Status: client.Status, ConsentCount: consentCount, AccessCount: accessCount,
-		RefreshCount: refreshCount, LastAuthAt: lastAuthAt,
-		CreatedAt: client.CreatedAt.Format("2006-01-02 15:04:05"),
-		UpdatedAt: client.UpdatedAt.Format("2006-01-02 15:04:05"),
-	}, nil
+	var refreshRows []countRow
+	if err := l.db.WithContext(ctx).Model(&model.OAuthRefreshToken{}).
+		Select("client_id, COUNT(*) AS count").
+		Where("client_id IN ? AND revoked_at IS NULL AND rotated_at IS NULL AND expires_at > ?", ids, now).
+		Group("client_id").Scan(&refreshRows).Error; err != nil {
+		return nil, err
+	}
+	type lastAuthRow struct {
+		ClientID string    `gorm:"column:client_id"`
+		LastAuth time.Time `gorm:"column:last_auth"`
+	}
+	var lastAuthRows []lastAuthRow
+	if err := l.db.WithContext(ctx).Model(&model.OAuthConsent{}).
+		Select("client_id, MAX(created_at) AS last_auth").Where("client_id IN ?", ids).
+		Group("client_id").Scan(&lastAuthRows).Error; err != nil {
+		return nil, err
+	}
+
+	redirectMap := make(map[string][]string, len(clients))
+	for _, row := range redirects {
+		redirectMap[row.ClientID] = append(redirectMap[row.ClientID], row.RedirectURI)
+	}
+	scopeMap := make(map[string][]string, len(clients))
+	for _, row := range scopes {
+		scopeMap[row.ClientID] = append(scopeMap[row.ClientID], row.Scope)
+	}
+	grantMap := make(map[string][]string, len(clients))
+	for _, row := range grants {
+		grantMap[row.ClientID] = append(grantMap[row.ClientID], row.GrantType)
+	}
+	consentCount := make(map[string]int64, len(consentRows))
+	for _, row := range consentRows {
+		consentCount[row.ClientID] = row.Count
+	}
+	accessCount := make(map[string]int64, len(accessRows))
+	for _, row := range accessRows {
+		accessCount[row.ClientID] = row.Count
+	}
+	refreshCount := make(map[string]int64, len(refreshRows))
+	for _, row := range refreshRows {
+		refreshCount[row.ClientID] = row.Count
+	}
+	lastAuth := make(map[string]time.Time, len(lastAuthRows))
+	for _, row := range lastAuthRows {
+		lastAuth[row.ClientID] = row.LastAuth
+	}
+
+	result := make([]OAuthClientView, 0, len(clients))
+	for _, client := range clients {
+		lastAuthAt := ""
+		if value, ok := lastAuth[client.ClientID]; ok && !value.IsZero() {
+			lastAuthAt = value.Format("2006-01-02 15:04:05")
+		}
+		result = append(result, OAuthClientView{
+			ClientID: client.ClientID, Name: client.Name, SecretSet: client.SecretHash != "",
+			RedirectURIs: redirectMap[client.ClientID], Scopes: scopeMap[client.ClientID],
+			GrantTypes: grantMap[client.ClientID], SubjectTypes: strings.Fields(client.SubjectTypes),
+			PKCERequired: client.PKCERequired, Status: client.Status,
+			ConsentCount: consentCount[client.ClientID], AccessCount: accessCount[client.ClientID],
+			RefreshCount: refreshCount[client.ClientID], LastAuthAt: lastAuthAt,
+			CreatedAt: client.CreatedAt.Format("2006-01-02 15:04:05"),
+			UpdatedAt: client.UpdatedAt.Format("2006-01-02 15:04:05"),
+		})
+	}
+	return result, nil
 }
 
 // OAuthClientOptions 是客户端配置可选项。

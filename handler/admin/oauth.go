@@ -5,6 +5,8 @@ import (
 
 	"github.com/chihqiang/ten-go/rest"
 
+	"chihqiang/ten-admin/core/httpx"
+
 	adminlogic "chihqiang/ten-admin/logic/admin"
 )
 
@@ -25,7 +27,7 @@ func (h *OAuthClientHandler) Options(w http.ResponseWriter, r *http.Request) {
 
 // List 处理 GET /api/v1/oauth-clients。
 func (h *OAuthClientHandler) List(w http.ResponseWriter, r *http.Request) {
-	items, err := h.logic.ListOAuthClients(r.Context())
+	items, err := h.logic.ListOAuthClients(r.Context(), httpx.QueryInt(r, "page"), httpx.QueryInt(r, "size"))
 	if err != nil {
 		_ = rest.ErrorJSONCtx(r.Context(), w, err)
 		return

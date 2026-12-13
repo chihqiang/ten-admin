@@ -55,17 +55,13 @@ func NewAttachmentLogic(core *svc.ServiceContext) *AttachmentLogic {
 func (l *AttachmentLogic) List(ctx context.Context, operatorID int64, query ListAttachmentsQuery) (*httpx.PageResult[model.Attachment], error) {
 	db := l.db.WithContext(ctx).Model(&model.Attachment{})
 	if l.authz != nil {
-		ids, all, err := l.authz.VisibleAccountIDs(ctx, operatorID)
+		sub, all, err := l.authz.VisibleAccountsQuery(ctx, operatorID)
 		if err != nil {
 			return nil, err
 		}
 		if !all {
 			// 受限管理员仍只看到数据范围内后台账号上传的附件。
-			if len(ids) == 0 {
-				db = db.Where("1 = 0")
-			} else {
-				db = db.Where("uploader_type = ? AND uploader_id IN ?", model.UploaderTypeAccount, ids)
-			}
+			db = db.Where("uploader_type = ? AND uploader_id IN (?)", model.UploaderTypeAccount, sub)
 		}
 	}
 	return l.paginate(ctx, db, query)

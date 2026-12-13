@@ -214,3 +214,19 @@ func ensureRolesWithinGrant(grant Grant, superRoles []string, roles []model.Role
 
 // ErrPasswordChangeRequired 表示账号必须先修改初始/重置密码。
 var ErrPasswordChangeRequired = rest.NewStatusError(http.StatusForbidden, "请先修改密码")
+
+// EnsureCanManageAccount 校验操作者能否管理目标账号：不能管理角色权限高于
+// 自己的账号。操作者管理自己总是允许。用于强制下线等只拿得到目标 ID 的场景。
+func (a *Authorizer) EnsureCanManageAccount(ctx context.Context, operatorID, targetID int64) error {
+	if operatorID == targetID {
+		return nil
+	}
+	var account model.Account
+	if err := a.db.WithContext(ctx).
+		Preload("Roles").
+		Preload("Roles.Menus").
+		First(&account, targetID).Error; err != nil {
+		return fmt.Errorf("authz: 查询目标账号角色失败: %w", err)
+	}
+	return a.EnsureCanManageRoles(ctx, operatorID, account.Roles)
+}

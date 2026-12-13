@@ -162,7 +162,7 @@ func (l *UserLogic) Create(ctx context.Context, req *CreateUserRequest) (*model.
 	if err := l.ensureGroupExists(ctx, req.GroupID); err != nil {
 		return nil, err
 	}
-	encoded, err := hash.BcryptHashDefault(req.Password)
+	encoded, err := hash.BcryptHash(req.Password, commonlogic.PasswordHashCost)
 	if err != nil {
 		return nil, fmt.Errorf("user: 加密密码失败: %w", err)
 	}

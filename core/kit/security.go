@@ -70,3 +70,12 @@ func sensitiveJSONKey(key string) bool {
 	_, ok := sensitiveJSONKeys[normalized]
 	return ok
 }
+
+// MaskSecret 只保留前后少量字符，用于日志或后台展示中的令牌/摘要脱敏。
+// 长度不足时完全隐藏，避免短值被推断。
+func MaskSecret(value string) string {
+	if len(value) <= 12 {
+		return "***"
+	}
+	return value[:8] + "..." + value[len(value)-4:]
+}

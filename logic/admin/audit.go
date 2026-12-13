@@ -77,17 +77,14 @@ func (l *AuditLogic) scopedByAccount(ctx context.Context, operatorID int64, db *
 	if l.authz == nil {
 		return db, nil
 	}
-	ids, all, err := l.authz.VisibleAccountIDs(ctx, operatorID)
+	sub, all, err := l.authz.VisibleAccountsQuery(ctx, operatorID)
 	if err != nil {
 		return nil, err
 	}
 	if all {
 		return db, nil
 	}
-	if len(ids) == 0 {
-		return db.Where("1 = 0"), nil
-	}
-	return db.Where("account_id IN ?", ids), nil
+	return db.Where("account_id IN (?)", sub), nil
 }
 
 // ListOperationsQuery 是操作日志查询条件。

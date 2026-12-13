@@ -41,3 +41,8 @@ func TestRedactSensitiveJSONCoversOAuthKeys(t *testing.T) {
 	}
 	assert.Contains(t, got, `"username":"alice"`)
 }
+
+func TestMaskSecret(t *testing.T) {
+	assert.Equal(t, "***", MaskSecret("short"))
+	assert.Equal(t, "12345678...cdef", MaskSecret("1234567890abcdef"))
+}

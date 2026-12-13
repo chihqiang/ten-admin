@@ -40,7 +40,7 @@ func (r *AdminRoutes) registerAuth() {
 	api.AddRoute(rest.Route{Method: http.MethodPost, Path: "/auth/passkeys/login", Handler: sc.PasskeyHandler.Login},
 		rest.WithRouteMiddleware(decrypt))
 	if sc.Core.Config.Security.Captcha.Enabled {
-		api.AddRoute(rest.Route{Method: http.MethodGet, Path: "/auth/captcha", Handler: sc.AuthHandler.Captcha})
+		api.AddRoute(rest.Route{Method: http.MethodGet, Path: "/auth/captcha", Handler: sc.AdminCaptchaHandler.Generate})
 	}
 }
 

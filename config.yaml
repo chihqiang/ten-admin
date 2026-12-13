@@ -70,7 +70,7 @@ admin:
   # 本地开发默认口令；生产环境必须通过 ADMIN_PASSWORD 设置强口令。
   password: admin123
   # 首次登录后强制修改密码；本地想跳过可设为 false。
-  mustChangePassword: true
+  mustChangePassword: false
 
 # 跨域（前后端分离必配）。enabled 为 false 时不写任何 CORS 响应头。
 cors:

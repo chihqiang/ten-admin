@@ -11,6 +11,7 @@ export interface OAuthAuthorizeParams {
   codeChallengeMethod?: string;
   nonce?: string;
   consented?: boolean;
+  consentToken?: string;
 }
 
 /** OAuth2 授权结果。 */
@@ -19,6 +20,7 @@ export interface OAuthAuthorizeResult {
   clientName?: string;
   scopes?: string[];
   redirectUrl?: string;
+  consentToken?: string;
 }
 
 /** 校验 OIDC 登出回跳地址。 */

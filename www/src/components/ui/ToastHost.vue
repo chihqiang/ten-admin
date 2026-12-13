@@ -13,7 +13,7 @@ const styles = {
 
 <template>
   <Teleport to="body">
-    <div class="pointer-events-none fixed inset-x-4 top-4 z-[200] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-5 sm:top-5 sm:w-[360px]" role="region" aria-label="通知">
+    <div class="pointer-events-none fixed inset-x-4 top-4 z-[200] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-5 sm:top-5 sm:w-[360px]" role="region" aria-label="通知" aria-live="polite" aria-atomic="false">
       <TransitionGroup
         enter-active-class="transition duration-200 ease-out"
         enter-from-class="translate-x-2 opacity-0"

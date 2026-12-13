@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	jwtlib "github.com/golang-jwt/jwt/v5"
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/oidc"
@@ -46,28 +47,36 @@ var (
 // 不会延长整个令牌族，避免被盗的 refresh token 被无限续期。
 const oauthRefreshTTL = 30 * 24 * time.Hour
 
+// consentTokenIssuer 标识服务端签发的授权确认令牌。
+const consentTokenIssuer = "ten-admin-consent"
+
+// consentTokenTTL 是授权确认令牌的有效期。
+const consentTokenTTL = 5 * time.Minute
+
 // Account 可申请的 OAuth scope。
 // OAuthLogic 处理 OAuth2 授权码签发和授权同意。
 type OAuthLogic struct {
-	db       *gorm.DB
-	clients  *oauth.ClientRepository
-	codes    *oauth.AuthorizationCodeRepository
-	consents *oauth.ConsentRepository
-	tokens   *oauth.TokenRepository
-	signer   *oidc.Signer
-	now      func() time.Time
+	db            *gorm.DB
+	clients       *oauth.ClientRepository
+	codes         *oauth.AuthorizationCodeRepository
+	consents      *oauth.ConsentRepository
+	tokens        *oauth.TokenRepository
+	signer        *oidc.Signer
+	consentSecret string
+	now           func() time.Time
 }
 
 // NewOAuthLogic 创建 OAuth2 授权逻辑。
 func NewOAuthLogic(core *svc.ServiceContext) *OAuthLogic {
 	return &OAuthLogic{
-		db:       core.DB,
-		clients:  oauth.NewClientRepository(core.DB),
-		codes:    oauth.NewAuthorizationCodeRepository(core.DB),
-		consents: oauth.NewConsentRepository(core.DB),
-		tokens:   oauth.NewTokenRepository(core.DB),
-		signer:   core.OIDCSigner,
-		now:      time.Now,
+		db:            core.DB,
+		clients:       oauth.NewClientRepository(core.DB),
+		codes:         oauth.NewAuthorizationCodeRepository(core.DB),
+		consents:      oauth.NewConsentRepository(core.DB),
+		tokens:        oauth.NewTokenRepository(core.DB),
+		signer:        core.OIDCSigner,
+		consentSecret: core.Config.JWT.Secret,
+		now:           time.Now,
 	}
 }
 
@@ -85,6 +94,8 @@ type AuthorizeRequest struct {
 	SubjectType         string
 	SubjectID           int64
 	Consented           bool
+	// ConsentToken 是服务端签发的一次性授权确认令牌，防止客户端直接伪造 consented。
+	ConsentToken string
 }
 
 // AuthorizeResult 是授权结果。
@@ -92,6 +103,8 @@ type AuthorizeResult struct {
 	RedirectURL string
 	Client      *model.OAuthClient
 	Scopes      []string
+	// ConsentToken 仅在需要用户确认时返回，客户端确认后必须原样带回。
+	ConsentToken string
 }
 
 // Authorize 校验授权请求，签发授权码并返回回调地址。
@@ -154,7 +167,22 @@ func (l *OAuthLogic) Authorize(ctx context.Context, req AuthorizeRequest) (*Auth
 		return nil, ErrInvalidScope
 	}
 	if !req.Consented {
-		return &AuthorizeResult{Client: client, Scopes: scopes}, ErrConsentRequired
+		consentToken, err := l.issueConsentToken(req, scopes)
+		if err != nil {
+			return nil, err
+		}
+		return &AuthorizeResult{Client: client, Scopes: scopes, ConsentToken: consentToken}, ErrConsentRequired
+	}
+	// 客户端声称已确认时，必须持有服务端签发的确认令牌；已有授权覆盖
+	// 当前 scope 的请求不会走到这里。
+	if existingConsent == nil || !l.scopesCovered(existingConsent.Scope, scopes) {
+		if !l.verifyConsentToken(req.ConsentToken, req, scopes) {
+			consentToken, tokenErr := l.issueConsentToken(req, scopes)
+			if tokenErr != nil {
+				return nil, tokenErr
+			}
+			return &AuthorizeResult{Client: client, Scopes: scopes, ConsentToken: consentToken}, ErrConsentRequired
+		}
 	}
 
 	rawCode, codeHash, err := l.newToken()
@@ -191,6 +219,50 @@ func (l *OAuthLogic) Authorize(ctx context.Context, req AuthorizeRequest) (*Auth
 	}
 	target.RawQuery = query.Encode()
 	return &AuthorizeResult{RedirectURL: target.String(), Client: client, Scopes: scopes}, nil
+}
+
+// issueConsentToken 签发短时授权确认令牌，绑定客户端、主体、scope、回调和 state。
+func (l *OAuthLogic) issueConsentToken(req AuthorizeRequest, scopes []string) (string, error) {
+	claims := jwtlib.MapClaims{
+		"iss":      consentTokenIssuer,
+		"sub":      "consent",
+		"aud":      req.ClientID,
+		"iat":      l.now().Unix(),
+		"exp":      l.now().Add(consentTokenTTL).Unix(),
+		"cid":      req.ClientID,
+		"typ":      req.SubjectType,
+		"uid":      fmt.Sprint(req.SubjectID),
+		"scope":    l.joinScopes(scopes),
+		"redirect": req.RedirectURI,
+		"state":    req.State,
+	}
+	return jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, claims).
+		SignedString([]byte(l.consentSecret))
+}
+
+// verifyConsentToken 校验授权确认令牌与服务端记录完全一致。
+func (l *OAuthLogic) verifyConsentToken(raw string, req AuthorizeRequest, scopes []string) bool {
+	if raw == "" {
+		return false
+	}
+	parsed, err := jwtlib.Parse(raw, func(*jwtlib.Token) (any, error) {
+		return []byte(l.consentSecret), nil
+	}, jwtlib.WithValidMethods([]string{jwtlib.SigningMethodHS256.Alg()}),
+		jwtlib.WithExpirationRequired())
+	if err != nil {
+		return false
+	}
+	claims, ok := parsed.Claims.(jwtlib.MapClaims)
+	if !ok {
+		return false
+	}
+	if claims["iss"] != consentTokenIssuer || claims["cid"] != req.ClientID ||
+		claims["typ"] != req.SubjectType || claims["uid"] != fmt.Sprint(req.SubjectID) ||
+		claims["scope"] != l.joinScopes(scopes) || claims["redirect"] != req.RedirectURI {
+		return false
+	}
+	state, _ := claims["state"].(string)
+	return state == req.State
 }
 
 func (l *OAuthLogic) filterScopes(requested, allowed []string) ([]string, error) {

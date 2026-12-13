@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/httpx"
+	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
@@ -183,7 +184,7 @@ func (l *OAuthGrantLogic) ListTokens(ctx context.Context, page, size int, keywor
 			revoked = row.RevokedAt.Format("2006-01-02 15:04:05")
 		}
 		list = append(list, OAuthTokenView{
-			ID: row.ID, TokenHash: row.TokenHash, SubjectType: row.SubjectType, SubjectID: row.SubjectID,
+			ID: row.ID, TokenHash: kit.MaskSecret(row.TokenHash), SubjectType: row.SubjectType, SubjectID: row.SubjectID,
 			SubjectName: names[row.SubjectType+":"+fmt.Sprint(row.SubjectID)],
 			ClientID:    row.ClientID, ClientName: clients[row.ClientID], Scopes: scopes,
 			ExpiresAt: row.ExpiresAt.Format("2006-01-02 15:04:05"), RevokedAt: revoked,
@@ -256,7 +257,7 @@ func (l *OAuthGrantLogic) ListRefreshTokens(ctx context.Context, page, size int,
 			revoked = row.RevokedAt.Format("2006-01-02 15:04:05")
 		}
 		list = append(list, OAuthRefreshTokenView{
-			ID: row.ID, TokenHash: row.TokenHash, SubjectType: row.SubjectType, SubjectID: row.SubjectID,
+			ID: row.ID, TokenHash: kit.MaskSecret(row.TokenHash), SubjectType: row.SubjectType, SubjectID: row.SubjectID,
 			SubjectName: names[row.SubjectType+":"+fmt.Sprint(row.SubjectID)],
 			ClientID:    row.ClientID, ClientName: clients[row.ClientID], Scopes: scopesByToken[row.ID],
 			FamilyID: row.FamilyID, ExpiresAt: row.ExpiresAt.Format("2006-01-02 15:04:05"),

@@ -22,10 +22,10 @@ const DefaultPrivateKeyFile = "data/security/oidc.pem"
 
 // Config 是 OIDC 配置。
 type Config struct {
-	// Enabled 控制是否启用 OIDC id_token。
-	Enabled bool `json:",default=true"`
-	// Issuer 是 id_token 的 iss，必须与外部访问地址一致。
-	Issuer string `json:",default=http://localhost:8080"`
+	// Enabled 控制是否启用 OIDC id_token。默认关闭，启用时必须显式配置 issuer 与密钥。
+	Enabled bool `json:",default=false"`
+	// Issuer 是 id_token 的 iss，必须与外部访问地址一致；生产环境必须使用 https。
+	Issuer string `json:",optional"`
 	// Kid 是当前签名密钥标识。
 	Kid string `json:",default=oidc-1"`
 	// Keys 是签名密钥列表；Kid 对应当前签名密钥。
@@ -51,13 +51,20 @@ func ValidateConfig(c Config) error {
 	if strings.TrimSpace(c.Kid) == "" {
 		return fmt.Errorf("oidc: kid 必填")
 	}
-	parsed, err := url.Parse(strings.TrimSpace(c.Issuer))
+	issuer := strings.TrimSpace(c.Issuer)
+	if issuer == "" {
+		return fmt.Errorf("oidc: issuer 必填")
+	}
+	parsed, err := url.Parse(issuer)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return fmt.Errorf("oidc: issuer 必须是绝对 http/https 地址")
 	}
+	if parsed.Scheme != "https" && !isLocalhost(parsed.Hostname()) {
+		return fmt.Errorf("oidc: issuer 必须使用 https（localhost 除外）")
+	}
 	keys := c.Keys
 	if len(keys) == 0 {
-		return nil
+		return fmt.Errorf("oidc: 启用时必须显式配置签名密钥")
 	}
 	found := false
 	seen := make(map[string]struct{}, len(keys))
@@ -84,11 +91,10 @@ func NewSigner(c Config) (*Signer, error) {
 	if !c.Enabled {
 		return nil, nil
 	}
-	keys := c.Keys
-	if len(keys) == 0 {
-		keys = []Key{{KID: c.Kid, Path: DefaultPrivateKeyFile}}
+	if len(c.Keys) == 0 {
+		return nil, fmt.Errorf("oidc: 启用时必须显式配置签名密钥")
 	}
-	return NewLoader(c.Kid, c.Issuer, keys).Load()
+	return NewLoader(c.Kid, c.Issuer, c.Keys).Load()
 }
 
 // Loader 加载当前签名密钥和历史公钥。
@@ -221,4 +227,9 @@ func (s *Signer) JWKS() (map[string]any, error) {
 		})
 	}
 	return map[string]any{"keys": keys}, nil
+}
+
+// isLocalhost 报告 issuer 主机是否为本地开发地址。
+func isLocalhost(host string) bool {
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1"
 }

@@ -16,8 +16,6 @@ github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1x
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
-github.com/chihqiang/ten-go v0.0.0-20261207070851-6fee3a6cf926 h1:vQfgUaRvvV0UFXMJ/61NBNTAMgvyPqAaKbnTmFO/dVQ=
-github.com/chihqiang/ten-go v0.0.0-20261207070851-6fee3a6cf926/go.mod h1:0/K+hDqgDR8QwAU1vQFqxih1JdSFEqdGx8RNSbfjSMg=
 github.com/chihqiang/ten-go v0.0.0-20261209113440-73af113b755e h1:dIt3SyyQh5AATFv8AUiZ/lR+uQIDh31R6HhaMGOKiEU=
 github.com/chihqiang/ten-go v0.0.0-20261209113440-73af113b755e/go.mod h1:0/K+hDqgDR8QwAU1vQFqxih1JdSFEqdGx8RNSbfjSMg=
 github.com/clbanning/mxj v1.8.4 h1:HuhwZtbyvyOw+3Z1AowPkU87JkJUSv751ELWaiTpj8I=

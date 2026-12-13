@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -102,4 +103,27 @@ func TestRequestID(t *testing.T) {
 
 	ctx := resthandler.ContextWithRequestID(context.Background(), "from-context")
 	assert.Equal(t, "from-context", RequestID(request.WithContext(ctx)), "上下文优先")
+}
+
+// TestQueryTimeFormats 验证日期、日期时间、RFC3339 与 Unix 时间戳都能解析。
+func TestQueryTimeFormats(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want time.Time
+	}{
+		{"2026-12-11", time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)},
+		{"2026-12-11 08:30:00", time.Date(2026, 12, 11, 8, 30, 0, 0, time.UTC)},
+		{"2026-12-11T08:30:00Z", time.Date(2026, 12, 11, 8, 30, 0, 0, time.UTC)},
+		{"1765441800", time.Unix(1765441800, 0)},
+	}
+	for _, tt := range cases {
+		request := httptest.NewRequest(http.MethodGet, "/?at="+url.QueryEscape(tt.raw), nil)
+		got, err := QueryTime(request, "at")
+		require.NoError(t, err, tt.raw)
+		assert.True(t, tt.want.Equal(got), tt.raw)
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/?at=not-a-time", nil)
+	_, err := QueryTime(request, "at")
+	assert.ErrorIs(t, err, rest.ErrBadRequest)
 }

@@ -3,6 +3,7 @@
 import { computed, onMounted, ref } from "vue";
 import { CalendarCheck, Check, ChevronLeft, ChevronRight, Flame, Loader2, Sparkles, Trophy } from "@lucide/vue";
 
+import ErrorBanner from "@/components/ui/ErrorBanner.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
 import { checkinApi } from "@/api/checkin";
 import { ApiError } from "@/lib/client";
@@ -14,6 +15,7 @@ const records = ref<CheckinRecord[]>([]);
 const month = ref(currentMonth());
 const loading = ref(true);
 const submitting = ref(false);
+const error = ref("");
 
 const monthLabel = computed(() => {
   const [year, value] = month.value.split("-");
@@ -45,6 +47,7 @@ function currentMonth() {
 /** 加载签到状态和当前月份记录。 */
 async function load() {
   loading.value = true;
+  error.value = "";
   try {
     const [nextStatus, nextRecords] = await Promise.all([
       checkinApi.status(),
@@ -52,8 +55,9 @@ async function load() {
     ]);
     status.value = nextStatus;
     records.value = nextRecords.list;
-  } catch (error) {
-    toast.error("签到信息加载失败", error instanceof ApiError ? error.message : "请稍后重试");
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : "签到信息加载失败，请重试";
+    toast.error("签到信息加载失败", err instanceof ApiError ? err.message : "请稍后重试");
   } finally {
     loading.value = false;
   }
@@ -90,6 +94,8 @@ onMounted(load);
 <template>
   <div class="space-y-5">
     <PageHeader kicker="/ check-in /" title="每日签到" description="每天签到积累积分，连续签到保持连续天数。" />
+
+    <ErrorBanner v-if="error" :message="error" @retry="load" />
 
     <section class="relative overflow-hidden rounded-2xl border border-ink-100 bg-gradient-to-br from-white via-[#f4f8ff] to-[#e9f1ff] p-5 sm:p-6">
       <div class="light-grid absolute inset-0" />

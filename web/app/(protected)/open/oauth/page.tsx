@@ -10,6 +10,7 @@ import type { OAuthClient, OAuthClientPayload } from "@/api/oauth-clients";
 import { ApiError } from "@/lib/client";
 import { copyText } from "@/lib/clipboard";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { DataPagination } from "@/components/common/data-pagination";
 import { ListPage } from "@/components/common/list-page";
 import { PageHeader } from "@/components/common/page-header";
 import { Button } from "@/components/ui/button";
@@ -73,8 +74,13 @@ export default function OAuthClientPage() {
   const [secret, setSecret] = useState("");
   const [scopeSearch, setScopeSearch] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<OAuthClient | null>(null);
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
 
-  const query = useQuery({ queryKey: ["oauth-clients"], queryFn: listOAuthClients });
+  const query = useQuery({
+    queryKey: ["oauth-clients", page, size],
+    queryFn: () => listOAuthClients({ page, size }),
+  });
   const subjectType = form.subjectTypes[0] ?? "account";
   const options = useQuery({
     queryKey: ["oauth-client-options", subjectType],
@@ -168,7 +174,9 @@ export default function OAuthClientPage() {
           </TableRow></TableHeader>
           <TableBody>
             {query.isPending ? <TableRow><TableCell colSpan={6} className="text-muted-foreground py-8 text-center">加载中...</TableCell></TableRow>
-              : (query.data ?? []).map((item) => (
+              : query.isError ? <TableRow><TableCell colSpan={6} className="text-destructive py-8 text-center">加载失败，<button type="button" className="underline" onClick={() => void query.refetch()}>重试</button></TableCell></TableRow>
+              : (query.data?.list ?? []).length === 0 ? <TableRow><TableCell colSpan={6} className="text-muted-foreground py-8 text-center">暂无客户端</TableCell></TableRow>
+              : query.data?.list.map((item) => (
                 <TableRow key={item.clientId}>
                   <TableCell className="font-mono text-xs">{item.clientId}</TableCell>
                   <TableCell>{item.name}</TableCell>
@@ -187,6 +195,7 @@ export default function OAuthClientPage() {
           </TableBody>
         </Table>
       </CardContent></Card>
+      <DataPagination page={page} size={size} total={query.data?.total ?? 0} isFetching={query.isFetching} onPageChange={setPage} onSizeChange={(next) => { setSize(next); setPage(1); }} />
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-2xl">

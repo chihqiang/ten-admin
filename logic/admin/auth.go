@@ -74,6 +74,9 @@ type AuthLogic struct {
 	oauth         *commonlogic.OAuthLogic
 	dummyOnce     sync.Once
 	dummyHash     string
+	// cleanupMu/lastCleanup 用于节流清理过期登录失败记录，避免每次失败都全表 DELETE。
+	cleanupMu   sync.Mutex
+	lastCleanup time.Time
 }
 
 // NewAuthLogic 创建 AuthLogic。core.Audit 控制登录日志；Redis 可用时使用共享限流，
@@ -186,6 +189,8 @@ func (l *AuthLogic) LoginWithMeta(ctx context.Context, req *LoginRequest, meta L
 		l.recordLogin(ctx, account.ID, account.Username, meta, false, loginReasonInvalid)
 		return nil, ErrInvalidCredentials
 	}
+	// 旧哈希 cost 偏低时，登录成功后静默升级。
+	l.passwords.RehashIfNeeded(ctx, &account, req.Password)
 	if account.Status != model.StatusEnabled {
 		l.recordLogin(ctx, account.ID, account.Username, meta, false, loginReasonDisabled)
 		return nil, ErrAccountDisabled
@@ -445,11 +450,6 @@ func (l *AuthLogic) recordLogin(ctx context.Context, userID int64, username stri
 	})
 }
 
-// AllowCaptcha 对验证码生成接口按 IP 限流，避免匿名请求持续消耗绘图与缓存。
-func (l *AuthLogic) AllowCaptcha(ctx context.Context, clientIP string) bool {
-	return l.limiter.AllowContext(ctx, "captcha:"+clientIP)
-}
-
 // Logout 吊销当前会话，使该 token 立即失效。
 func (l *AuthLogic) Logout(ctx context.Context, uid int64, sid string) error {
 	return l.sessions.Revoke(ctx, uid, sid)
@@ -547,7 +547,20 @@ func (l *AuthLogic) recordLoginFailure(ctx context.Context, username, ip string)
 		}
 	}
 
-	// 清理过期记录，避免随机账号名持续撑大表。
+	l.cleanupAttempts(ctx, now)
+}
+
+// cleanupAttempts 节流清理过期登录失败记录。登录失败是攻击者可以高频触发的
+// 路径，不能每次失败都做全表 DELETE；这里每小时最多执行一次。
+func (l *AuthLogic) cleanupAttempts(ctx context.Context, now time.Time) {
+	l.cleanupMu.Lock()
+	if now.Sub(l.lastCleanup) < time.Hour {
+		l.cleanupMu.Unlock()
+		return
+	}
+	l.lastCleanup = now
+	l.cleanupMu.Unlock()
+
 	if err := l.db.WithContext(ctx).
 		Where("updated_at < ? AND locked_until < ?", now.Add(-24*time.Hour), now).
 		Delete(&model.LoginAttempt{}).Error; err != nil {

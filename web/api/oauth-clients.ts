@@ -47,8 +47,9 @@ export function getOAuthClientOptions(subjectType: string) {
   return client.get<OAuthClientOptions>(`oauth-clients/options?subjectType=${encodeURIComponent(subjectType)}`);
 }
 
-export function listOAuthClients() {
-  return client.get<OAuthClient[]>("oauth-clients");
+export function listOAuthClients(params: { page: number; size: number }) {
+  const search = new URLSearchParams({ page: String(params.page), size: String(params.size) });
+  return client.get<import("@/lib/client").PageResult<OAuthClient>>(`oauth-clients?${search}`);
 }
 
 export function createOAuthClient(payload: OAuthClientPayload) {

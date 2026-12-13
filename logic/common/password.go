@@ -11,6 +11,7 @@ import (
 
 	"github.com/chihqiang/ten-go/core/hash"
 	"github.com/chihqiang/ten-go/rest"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/config"
@@ -31,6 +32,10 @@ var (
 
 // MinPasswordLength 是密码最小长度。
 const MinPasswordLength = 8
+
+// PasswordHashCost 是新建密码使用的 bcrypt cost。10 偏低，12 是当前推荐值；
+// 已有低成本哈希会在登录成功时自动升级。
+const PasswordHashCost = 12
 
 // PasswordLogic 负责密码策略校验、加密、历史记录与落库。
 type PasswordLogic struct {
@@ -86,7 +91,7 @@ func (s *PasswordLogic) Set(ctx context.Context, account *model.Account, plain s
 	if err := s.checkHistory(ctx, account, plain); err != nil {
 		return err
 	}
-	encoded, err := hash.BcryptHashDefault(plain)
+	encoded, err := hash.BcryptHash(plain, PasswordHashCost)
 	if err != nil {
 		return fmt.Errorf("password: 加密密码失败: %w", err)
 	}
@@ -167,7 +172,7 @@ func (s *PasswordLogic) SetUser(ctx context.Context, user *model.User, plain str
 	if err := s.checkUserHistory(ctx, user, plain); err != nil {
 		return err
 	}
-	encoded, err := hash.BcryptHashDefault(plain)
+	encoded, err := hash.BcryptHash(plain, PasswordHashCost)
 	if err != nil {
 		return fmt.Errorf("password: 加密密码失败: %w", err)
 	}
@@ -248,4 +253,43 @@ func (s *PasswordLogic) AddUserHistory(ctx context.Context, userID int64, encode
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return s.addUserHistory(tx, userID, encoded, time.Now())
 	})
+}
+
+// RehashIfNeeded 在账号登录成功后把低成本哈希升级到当前 cost。
+// 失败不影响登录，只是下次登录再试。
+func (s *PasswordLogic) RehashIfNeeded(ctx context.Context, account *model.Account, plain string) {
+	if account == nil || account.Password == "" {
+		return
+	}
+	cost, err := bcrypt.Cost([]byte(account.Password))
+	if err != nil || cost >= PasswordHashCost {
+		return
+	}
+	encoded, err := hash.BcryptHash(plain, PasswordHashCost)
+	if err != nil {
+		return
+	}
+	if err := s.db.WithContext(ctx).Model(account).Update("password", encoded).Error; err != nil {
+		return
+	}
+	account.Password = encoded
+}
+
+// RehashUserIfNeeded 在用户登录成功后把低成本哈希升级到当前 cost。
+func (s *PasswordLogic) RehashUserIfNeeded(ctx context.Context, user *model.User, plain string) {
+	if user == nil || user.Password == "" {
+		return
+	}
+	cost, err := bcrypt.Cost([]byte(user.Password))
+	if err != nil || cost >= PasswordHashCost {
+		return
+	}
+	encoded, err := hash.BcryptHash(plain, PasswordHashCost)
+	if err != nil {
+		return
+	}
+	if err := s.db.WithContext(ctx).Model(user).Update("password", encoded).Error; err != nil {
+		return
+	}
+	user.Password = encoded
 }

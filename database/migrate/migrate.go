@@ -111,7 +111,52 @@ func (r *Runner) RollbackLast(ctx context.Context, database *gorm.DB) error {
 }
 
 // Run 执行所有未应用版本。已应用的版本会跳过，重复调用是安全的。
+// 迁移过程固定在同一条连接上，并用数据库级锁串行化多实例启动。
 func (r *Runner) Run(ctx context.Context, database *gorm.DB) error {
+	return database.WithContext(ctx).Connection(func(conn *gorm.DB) error {
+		unlock, err := acquireMigrationLock(ctx, conn)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		return r.runMigrations(ctx, conn)
+	})
+}
+
+// acquireMigrationLock 获取迁移专用锁。锁绑定在单条数据库连接上，
+// 因此调用方必须把整个迁移过程放在同一个 Connection 回调里。
+func acquireMigrationLock(ctx context.Context, database *gorm.DB) (func(), error) {
+	switch database.Dialector.Name() {
+	case "mysql":
+		var got int
+		if err := database.WithContext(ctx).
+			Raw("SELECT GET_LOCK(?, ?)", "ten_admin_migrate", 30).Scan(&got).Error; err != nil {
+			return nil, fmt.Errorf("migrate: 获取迁移锁失败: %w", err)
+		}
+		if got != 1 {
+			return nil, fmt.Errorf("migrate: 获取迁移锁超时")
+		}
+		return func() {
+			_ = database.WithContext(context.Background()).
+				Exec("SELECT RELEASE_LOCK(?)", "ten_admin_migrate").Error
+		}, nil
+	case "postgres":
+		const lockKey int64 = 0x74656e61646d696e
+		if err := database.WithContext(ctx).
+			Exec("SELECT pg_advisory_lock(?)", lockKey).Error; err != nil {
+			return nil, fmt.Errorf("migrate: 获取迁移锁失败: %w", err)
+		}
+		return func() {
+			_ = database.WithContext(context.Background()).
+				Exec("SELECT pg_advisory_unlock(?)", lockKey).Error
+		}, nil
+	default:
+		// SQLite 单文件写锁已能串行化；多实例 SQLite 不在支持范围。
+		return func() {}, nil
+	}
+}
+
+func (r *Runner) runMigrations(ctx context.Context, database *gorm.DB) error {
 	if err := database.WithContext(ctx).AutoMigrate(r.record); err != nil {
 		return fmt.Errorf("migrate: 创建迁移记录表失败: %w", err)
 	}

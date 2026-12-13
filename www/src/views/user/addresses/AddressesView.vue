@@ -9,6 +9,7 @@ import { ApiError } from "@/lib/client";
 import { toast } from "@/lib/toast";
 import type { UserAddress } from "@/api/addresses";
 import RegionPicker, { type RegionValue } from "@/components/ui/RegionPicker.vue";
+import ErrorBanner from "@/components/ui/ErrorBanner.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
 
 const addresses = ref<UserAddress[]>([]);
@@ -16,6 +17,7 @@ const loading = ref(true);
 const formOpen = ref(false);
 const saving = ref(false);
 const formError = ref("");
+const error = ref("");
 const deleteTarget = ref<UserAddress | null>(null);
 const deleting = ref(false);
 const editingId = ref(0);
@@ -34,9 +36,11 @@ const form = reactive({
 /** 加载收货地址列表。 */
 async function load() {
   loading.value = true;
+  error.value = "";
   try {
     addresses.value = await addressApi.list();
   } catch (err) {
+    error.value = err instanceof ApiError ? err.message : "地址加载失败，请重试";
     toast.error("地址加载失败", err instanceof ApiError ? err.message : "请稍后重试");
   } finally {
     loading.value = false;
@@ -159,6 +163,7 @@ onMounted(load);
       <button class="btn-brand" @click="openCreate"><Plus class="size-4" /> 新增地址</button>
     </PageHeader>
 
+    <ErrorBanner v-if="error" :message="error" @retry="load" />
 
     <div v-if="loading" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
       <div v-for="i in 2" :key="i" class="card h-36 animate-pulse bg-ink-50" />

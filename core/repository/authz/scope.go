@@ -117,3 +117,34 @@ func (a *Authorizer) VisibleAccountIDs(ctx context.Context, uid int64) ([]int64,
 	}
 	return ids, false, nil
 }
+
+// VisibleAccountsQuery 返回可见账号 ID 的子查询，调用方用
+// `Where("account_id IN (?)", sub)` 交给数据库做半连接，避免把 ID 全量
+// 读进内存再绑定成超长 IN 列表。
+func (a *Authorizer) VisibleAccountsQuery(ctx context.Context, uid int64) (*gorm.DB, bool, error) {
+	predicate, err := a.Predicate(ctx, uid)
+	if err != nil {
+		return nil, false, err
+	}
+	if predicate.All {
+		return nil, true, nil
+	}
+	query := a.db.WithContext(ctx).Model(&model.Account{}).Select("id")
+	if predicate.Empty() {
+		return query.Where("1 = 0"), false, nil
+	}
+	return query.Where("(dept_id IN ? OR id IN ?)", predicate.DeptIDs, predicate.AccountIDs), false, nil
+}
+
+// AccountsQuery 返回可见账号 ID 的子查询，供 `IN (?)` 做半连接。
+// All 为真时返回 nil，调用方应跳过过滤。
+func (p Predicate) AccountsQuery(db *gorm.DB) *gorm.DB {
+	if p.All {
+		return nil
+	}
+	query := db.Model(&model.Account{}).Select("id")
+	if p.Empty() {
+		return query.Where("1 = 0")
+	}
+	return query.Where("(dept_id IN ? OR id IN ?)", p.DeptIDs, p.AccountIDs)
+}

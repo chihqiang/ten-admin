@@ -3,6 +3,7 @@
 import { computed, onMounted, ref } from "vue";
 import { ArrowUpRight, CalendarCheck, Coins, MapPin, Sparkles, UserRound, Wallet } from "@lucide/vue";
 
+import ErrorBanner from "@/components/ui/ErrorBanner.vue";
 import { addressApi } from "@/api/addresses";
 import { useAuthStore } from "@/stores/auth";
 import { money } from "@/lib/format";
@@ -10,6 +11,7 @@ import { money } from "@/lib/format";
 const auth = useAuthStore();
 const addressCount = ref(0);
 const loading = ref(true);
+const error = ref("");
 
 const user = computed(() => auth.user);
 const profileCompletion = computed(() => {
@@ -18,18 +20,26 @@ const profileCompletion = computed(() => {
   return Math.round(([value.nickname, value.avatar, value.phone, value.email].filter(Boolean).length / 4) * 100);
 });
 
-onMounted(async () => {
+/** 加载概览数据；任一请求失败时展示错误提示而不是静默显示 0。 */
+async function load() {
   loading.value = true;
-  await Promise.allSettled([
+  error.value = "";
+  const results = await Promise.allSettled([
     auth.refreshProfile(),
     addressApi.list().then((list) => { addressCount.value = list.length; }),
   ]);
+  if (results.some((item) => item.status === "rejected")) {
+    error.value = "部分数据加载失败，请重试";
+  }
   loading.value = false;
-});
+}
+
+onMounted(load);
 </script>
 
 <template>
   <div class="space-y-5">
+    <ErrorBanner v-if="error" :message="error" @retry="load" />
     <section class="relative overflow-hidden rounded-2xl border border-ink-100 bg-gradient-to-br from-white via-[#f3f7ff] to-[#e8f0ff] p-5 sm:p-6">
       <div class="light-grid absolute inset-0" />
       <div class="absolute -top-24 right-[8%] size-56 rounded-full bg-brand-400/15 blur-[70px]" />
