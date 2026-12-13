@@ -12,6 +12,7 @@ import (
 	"github.com/chihqiang/ten-go/core/orm"
 	"github.com/chihqiang/ten-go/rest"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
@@ -330,11 +331,6 @@ func (l *AccountLogic) Update(ctx context.Context, operatorID, id int64, req *Up
 		if *req.Status == model.StatusDisabled && id == operatorID {
 			return nil, ErrCannotDisableSelf
 		}
-		if *req.Status == model.StatusDisabled && account.Status == model.StatusEnabled {
-			if err := l.ensureLastSuperAdminRemains(ctx, account); err != nil {
-				return nil, err
-			}
-		}
 		updates["status"] = *req.Status
 	}
 	if req.DeptID != nil {
@@ -349,7 +345,24 @@ func (l *AccountLogic) Update(ctx context.Context, operatorID, id int64, req *Up
 	if len(updates) == 0 {
 		return account.Sanitize(), nil
 	}
-	if err := l.db.WithContext(ctx).Model(account).Updates(updates).Error; err != nil {
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if req.Status != nil && *req.Status == model.StatusDisabled {
+			var target model.Account
+			if err := tx.Preload("Roles").First(&target, id).Error; err != nil {
+				return err
+			}
+			if target.Status == model.StatusEnabled && target.HasSuperRole(l.authz.SuperRoles()) {
+				if err := l.lockSuperAdmins(ctx, tx); err != nil {
+					return err
+				}
+				if err := l.ensureLastSuperAdminRemains(ctx, tx, &target); err != nil {
+					return err
+				}
+			}
+		}
+		return tx.Model(account).Updates(updates).Error
+	})
+	if err != nil {
 		return nil, fmt.Errorf("account: 更新账号失败: %w", err)
 	}
 	// 部门与状态会影响数据范围的展开结果，必须清除授权缓存；禁用账号
@@ -380,12 +393,28 @@ func (l *AccountLogic) Delete(ctx context.Context, operatorID, id int64) error {
 	if err := l.ensureCanManageAccount(ctx, operatorID, account.ID); err != nil {
 		return err
 	}
-	if err := l.ensureLastSuperAdminRemains(ctx, account); err != nil {
+	var result *gorm.DB
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var target model.Account
+		if err := tx.Preload("Roles").First(&target, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrAccountNotFound
+			}
+			return err
+		}
+		if target.Status == model.StatusEnabled && target.HasSuperRole(l.authz.SuperRoles()) {
+			if err := l.lockSuperAdmins(ctx, tx); err != nil {
+				return err
+			}
+			if err := l.ensureLastSuperAdminRemains(ctx, tx, &target); err != nil {
+				return err
+			}
+		}
+		result = tx.Delete(&model.Account{}, id)
+		return result.Error
+	})
+	if err != nil {
 		return err
-	}
-	result := l.db.WithContext(ctx).Delete(&model.Account{}, id)
-	if result.Error != nil {
-		return fmt.Errorf("account: 删除账号失败: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		return ErrAccountNotFound
@@ -414,15 +443,27 @@ func (l *AccountLogic) SetStatus(ctx context.Context, operatorID, id int64, stat
 	if err := l.ensureCanManageAccount(ctx, operatorID, account.ID); err != nil {
 		return err
 	}
-	if status == model.StatusDisabled {
-		if err := l.ensureLastSuperAdminRemains(ctx, account); err != nil {
-			return err
+	var result *gorm.DB
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if status == model.StatusDisabled {
+			var target model.Account
+			if err := tx.Preload("Roles").First(&target, id).Error; err != nil {
+				return err
+			}
+			if target.Status == model.StatusEnabled && target.HasSuperRole(l.authz.SuperRoles()) {
+				if err := l.lockSuperAdmins(ctx, tx); err != nil {
+					return err
+				}
+				if err := l.ensureLastSuperAdminRemains(ctx, tx, &target); err != nil {
+					return err
+				}
+			}
 		}
-	}
-	result := l.db.WithContext(ctx).Model(&model.Account{}).Where("id = ?", id).
-		Update("status", status)
-	if result.Error != nil {
-		return fmt.Errorf("account: 更新状态失败: %w", result.Error)
+		result = tx.Model(&model.Account{}).Where("id = ?", id).Update("status", status)
+		return result.Error
+	})
+	if err != nil {
+		return fmt.Errorf("account: 更新状态失败: %w", err)
 	}
 	if result.RowsAffected == 0 {
 		return ErrAccountNotFound
@@ -484,15 +525,27 @@ func (l *AccountLogic) AssignRoles(ctx context.Context, operatorID, id int64, ro
 			break
 		}
 	}
-	if !hasSuper {
-		if err := l.ensureLastSuperAdminRemains(ctx, account); err != nil {
-			return err
-		}
-	}
 	for i := range roles {
 		roles[i].ClearMenus()
 	}
-	if err := l.db.WithContext(ctx).Model(account).Association("Roles").Replace(roles); err != nil {
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if !hasSuper {
+			var target model.Account
+			if err := tx.Preload("Roles").First(&target, id).Error; err != nil {
+				return err
+			}
+			if target.Status == model.StatusEnabled && target.HasSuperRole(l.authz.SuperRoles()) {
+				if err := l.lockSuperAdmins(ctx, tx); err != nil {
+					return err
+				}
+				if err := l.ensureLastSuperAdminRemains(ctx, tx, &target); err != nil {
+					return err
+				}
+			}
+		}
+		return tx.Model(account).Association("Roles").Replace(roles)
+	})
+	if err != nil {
 		return fmt.Errorf("account: 分配角色失败: %w", err)
 	}
 	return l.authz.Invalidate(ctx, id)
@@ -545,14 +598,35 @@ func (l *AccountLogic) rolesOfAccount(ctx context.Context, uid int64) ([]model.R
 	return account.Roles, nil
 }
 
+// lockSuperAdmins 在事务内锁定所有启用的超级管理员账号。并发禁用、删除或
+// 降级不同超管时，它们会在这里串行化，避免各自都认为“还有其他超管”。
+func (l *AccountLogic) lockSuperAdmins(ctx context.Context, tx *gorm.DB) error {
+	var accounts []model.Account
+	err := tx.WithContext(ctx).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Model(&model.Account{}).
+		Select(model.TableAccounts+".id").
+		Joins(fmt.Sprintf("JOIN %s ON %s.account_id = %s.id", model.TableAccountRoles, model.TableAccountRoles, model.TableAccounts)).
+		Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.role_id", model.TableRoles, model.TableRoles, model.TableAccountRoles)).
+		Where(fmt.Sprintf("%s.code IN ? AND %s.status = ?", model.TableRoles, model.TableRoles), l.authz.SuperRoles(), model.StatusEnabled).
+		Where(model.TableAccounts+".status = ?", model.StatusEnabled).
+		Order(model.TableAccounts + ".id").
+		Find(&accounts).Error
+	if err != nil {
+		return fmt.Errorf("account: 锁定超级管理员失败: %w", err)
+	}
+	return nil
+}
+
 // ensureLastSuperAdminRemains 在目标账号是启用的超级管理员时，确认还有
 // 其他启用的超级管理员，避免删除、禁用或降级导致系统失去全部超管。
-func (l *AccountLogic) ensureLastSuperAdminRemains(ctx context.Context, target *model.Account) error {
+// 调用方必须已在事务内执行 lockSuperAdmins。
+func (l *AccountLogic) ensureLastSuperAdminRemains(ctx context.Context, tx *gorm.DB, target *model.Account) error {
 	if target.Status != model.StatusEnabled || !target.HasSuperRole(l.authz.SuperRoles()) {
 		return nil
 	}
 	var count int64
-	err := l.db.WithContext(ctx).Model(&model.Account{}).
+	err := tx.WithContext(ctx).Model(&model.Account{}).
 		Joins(fmt.Sprintf("JOIN %s ON %s.account_id = %s.id", model.TableAccountRoles, model.TableAccountRoles, model.TableAccounts)).
 		Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.role_id", model.TableRoles, model.TableRoles, model.TableAccountRoles)).
 		Where(fmt.Sprintf("%s.code IN ? AND %s.status = ?", model.TableRoles, model.TableRoles), l.authz.SuperRoles(), model.StatusEnabled).

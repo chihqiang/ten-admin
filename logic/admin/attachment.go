@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/chihqiang/ten-go/core/logger"
 	tenstorage "github.com/chihqiang/ten-go/core/storage"
 	"github.com/chihqiang/ten-go/rest"
 	"gorm.io/gorm"
@@ -214,31 +215,68 @@ func (l *AttachmentLogic) remove(ctx context.Context, attachment model.Attachmen
 }
 
 // CleanupDeleted 清理已软删除的附件记录；没有有效记录共享的存储对象一并删除。
+const attachmentCleanupBatch = 200
+
+// CleanupDeleted 分批清理已软删除的附件记录与不再被引用的存储对象。
 func (l *AttachmentLogic) CleanupDeleted(ctx context.Context) (string, error) {
-	var deleted []model.Attachment
-	if err := l.db.WithContext(ctx).Unscoped().
-		Where("deleted_at IS NOT NULL").Find(&deleted).Error; err != nil {
-		return "", fmt.Errorf("attachment: 查询已删除附件失败: %w", err)
-	}
 	var records, objects int64
-	for _, attachment := range deleted {
-		var active int64
+	for {
+		var batch []model.Attachment
+		if err := l.db.WithContext(ctx).Unscoped().
+			Where("deleted_at IS NOT NULL").Order("id").
+			Limit(attachmentCleanupBatch).Find(&batch).Error; err != nil {
+			return "", fmt.Errorf("attachment: 查询已删除附件失败: %w", err)
+		}
+		if len(batch) == 0 {
+			return fmt.Sprintf("清理已删除附件 %d 条，删除存储对象 %d 个", records, objects), nil
+		}
+
+		paths := make([]string, 0, len(batch))
+		ids := make([]int64, 0, len(batch))
+		for _, attachment := range batch {
+			paths = append(paths, attachment.Path)
+			ids = append(ids, attachment.ID)
+		}
+
+		// 一次查出这批路径仍被有效记录引用的情况，避免逐条 COUNT。
+		type activePath struct {
+			Path   string `gorm:"column:path"`
+			Driver string `gorm:"column:driver"`
+		}
+		var active []activePath
 		if err := l.db.WithContext(ctx).Model(&model.Attachment{}).
-			Where("path = ? AND driver = ?", attachment.Path, attachment.Driver).Count(&active).Error; err != nil {
+			Select("path", "driver").Where("path IN ?", paths).Find(&active).Error; err != nil {
 			return "", fmt.Errorf("attachment: 统计有效附件失败: %w", err)
 		}
-		if active == 0 && l.store != nil {
-			removed, err := l.store.Delete(ctx, attachment.Path)
-			if err != nil {
-				return "", fmt.Errorf("attachment: 删除存储对象失败: %w", err)
-			}
-			objects += removed
+		referenced := make(map[string]struct{}, len(active))
+		for _, item := range active {
+			referenced[item.Driver+"\x00"+item.Path] = struct{}{}
 		}
-		if err := l.db.WithContext(ctx).Unscoped().
-			Delete(&model.Attachment{}, attachment.ID).Error; err != nil {
+
+		// 先删记录再删对象：对象删除失败最多留下存储垃圾，不会出现
+		// “记录还在、文件已丢”的坏状态。
+		if err := l.db.WithContext(ctx).Unscoped().Where("id IN ?", ids).
+			Delete(&model.Attachment{}).Error; err != nil {
 			return "", fmt.Errorf("attachment: 清理附件记录失败: %w", err)
 		}
-		records++
+		records += int64(len(ids))
+
+		if l.store != nil {
+			for _, attachment := range batch {
+				if _, ok := referenced[attachment.Driver+"\x00"+attachment.Path]; ok {
+					continue
+				}
+				if l.driver != "" && attachment.Driver != "" && attachment.Driver != l.driver {
+					continue
+				}
+				removed, err := l.store.Delete(ctx, attachment.Path)
+				if err != nil {
+					logger.WarnCtx(ctx, "attachment: 删除存储对象失败",
+						logger.String("path", attachment.Path), logger.Err(err))
+					continue
+				}
+				objects += removed
+			}
+		}
 	}
-	return fmt.Sprintf("清理已删除附件 %d 条，删除存储对象 %d 个", records, objects), nil
 }

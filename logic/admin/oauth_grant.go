@@ -89,8 +89,20 @@ func (l *OAuthGrantLogic) ListConsents(ctx context.Context, page, size int, keyw
 	if err := db.Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("oauth: 查询授权失败: %w", err)
 	}
-	names := l.subjectNames(ctx, rows)
-	clients := l.clientNames(ctx)
+	accountIDs := make([]int64, 0, len(rows))
+	userIDs := make([]int64, 0, len(rows))
+	clientIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		switch row.SubjectType {
+		case model.OAuthSubjectAccount:
+			accountIDs = append(accountIDs, row.SubjectID)
+		case model.OAuthSubjectUser:
+			userIDs = append(userIDs, row.SubjectID)
+		}
+		clientIDs = append(clientIDs, row.ClientID)
+	}
+	names := l.subjectNames(ctx, accountIDs, userIDs)
+	clients := l.clientNames(ctx, clientIDs)
 	list := make([]OAuthConsentView, 0, len(rows))
 	for _, row := range rows {
 		list = append(list, OAuthConsentView{
@@ -140,8 +152,23 @@ func (l *OAuthGrantLogic) ListTokens(ctx context.Context, page, size int, keywor
 	if err := db.Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("oauth: 查询访问令牌失败: %w", err)
 	}
-	names := l.subjectNames(ctx, nil)
-	clients := l.clientNames(ctx)
+	accountIDs := make([]int64, 0, len(rows))
+	userIDs := make([]int64, 0, len(rows))
+	clientIDs := make([]string, 0, len(rows))
+	tokenIDs := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		switch row.SubjectType {
+		case model.OAuthSubjectAccount:
+			accountIDs = append(accountIDs, row.SubjectID)
+		case model.OAuthSubjectUser:
+			userIDs = append(userIDs, row.SubjectID)
+		}
+		clientIDs = append(clientIDs, row.ClientID)
+		tokenIDs = append(tokenIDs, row.ID)
+	}
+	names := l.subjectNames(ctx, accountIDs, userIDs)
+	clients := l.clientNames(ctx, clientIDs)
+	scopesByToken := l.accessTokenScopes(ctx, tokenIDs)
 	list := make([]OAuthTokenView, 0, len(rows))
 	for _, row := range rows {
 		status := "active"
@@ -150,7 +177,7 @@ func (l *OAuthGrantLogic) ListTokens(ctx context.Context, page, size int, keywor
 		} else if row.ExpiresAt.Before(time.Now()) {
 			status = "expired"
 		}
-		scopes := l.tokenScopes(ctx, row.ID)
+		scopes := scopesByToken[row.ID]
 		revoked := ""
 		if row.RevokedAt != nil {
 			revoked = row.RevokedAt.Format("2006-01-02 15:04:05")
@@ -194,8 +221,23 @@ func (l *OAuthGrantLogic) ListRefreshTokens(ctx context.Context, page, size int,
 	if err := db.Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("oauth: 查询刷新令牌失败: %w", err)
 	}
-	names := l.subjectNames(ctx, nil)
-	clients := l.clientNames(ctx)
+	accountIDs := make([]int64, 0, len(rows))
+	userIDs := make([]int64, 0, len(rows))
+	clientIDs := make([]string, 0, len(rows))
+	tokenIDs := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		switch row.SubjectType {
+		case model.OAuthSubjectAccount:
+			accountIDs = append(accountIDs, row.SubjectID)
+		case model.OAuthSubjectUser:
+			userIDs = append(userIDs, row.SubjectID)
+		}
+		clientIDs = append(clientIDs, row.ClientID)
+		tokenIDs = append(tokenIDs, row.ID)
+	}
+	names := l.subjectNames(ctx, accountIDs, userIDs)
+	clients := l.clientNames(ctx, clientIDs)
+	scopesByToken := l.refreshTokenScopes(ctx, tokenIDs)
 	list := make([]OAuthRefreshTokenView, 0, len(rows))
 	for _, row := range rows {
 		status := "active"
@@ -216,7 +258,7 @@ func (l *OAuthGrantLogic) ListRefreshTokens(ctx context.Context, page, size int,
 		list = append(list, OAuthRefreshTokenView{
 			ID: row.ID, TokenHash: row.TokenHash, SubjectType: row.SubjectType, SubjectID: row.SubjectID,
 			SubjectName: names[row.SubjectType+":"+fmt.Sprint(row.SubjectID)],
-			ClientID:    row.ClientID, ClientName: clients[row.ClientID], Scopes: l.refreshTokenScopes(ctx, row.ID),
+			ClientID:    row.ClientID, ClientName: clients[row.ClientID], Scopes: scopesByToken[row.ID],
 			FamilyID: row.FamilyID, ExpiresAt: row.ExpiresAt.Format("2006-01-02 15:04:05"),
 			RotatedAt: rotated, RevokedAt: revoked, CreatedAt: row.CreatedAt.Format("2006-01-02 15:04:05"), Status: status,
 		})
@@ -237,41 +279,73 @@ func (l *OAuthGrantLogic) RevokeRefreshToken(ctx context.Context, id int64) erro
 	return nil
 }
 
-func (l *OAuthGrantLogic) clientNames(ctx context.Context) map[string]string {
+func (l *OAuthGrantLogic) clientNames(ctx context.Context, clientIDs []string) map[string]string {
+	result := make(map[string]string, len(clientIDs))
+	if len(clientIDs) == 0 {
+		return result
+	}
 	var rows []model.OAuthClient
-	_ = l.db.WithContext(ctx).Select("client_id", "name").Find(&rows).Error
-	result := make(map[string]string, len(rows))
+	_ = l.db.WithContext(ctx).Select("client_id", "name").
+		Where("client_id IN ?", clientIDs).Find(&rows).Error
 	for _, row := range rows {
 		result[row.ClientID] = row.Name
 	}
 	return result
 }
 
-func (l *OAuthGrantLogic) subjectNames(ctx context.Context, _ []model.OAuthConsent) map[string]string {
-	result := make(map[string]string)
-	var accounts []model.Account
-	_ = l.db.WithContext(ctx).Select("id", "username", "nickname").Find(&accounts).Error
-	for _, row := range accounts {
-		result[model.OAuthSubjectAccount+":"+fmt.Sprint(row.ID)] = row.Nickname
+func (l *OAuthGrantLogic) subjectNames(ctx context.Context, accountIDs, userIDs []int64) map[string]string {
+	result := make(map[string]string, len(accountIDs)+len(userIDs))
+	if len(accountIDs) > 0 {
+		var accounts []model.Account
+		_ = l.db.WithContext(ctx).Select("id", "username", "nickname").
+			Where("id IN ?", accountIDs).Find(&accounts).Error
+		for _, row := range accounts {
+			result[model.OAuthSubjectAccount+":"+fmt.Sprint(row.ID)] = row.Nickname
+		}
 	}
-	var users []model.User
-	_ = l.db.WithContext(ctx).Select("id", "username", "nickname").Find(&users).Error
-	for _, row := range users {
-		result[model.OAuthSubjectUser+":"+fmt.Sprint(row.ID)] = row.Nickname
+	if len(userIDs) > 0 {
+		var users []model.User
+		_ = l.db.WithContext(ctx).Select("id", "username", "nickname").
+			Where("id IN ?", userIDs).Find(&users).Error
+		for _, row := range users {
+			result[model.OAuthSubjectUser+":"+fmt.Sprint(row.ID)] = row.Nickname
+		}
 	}
 	return result
 }
 
-func (l *OAuthGrantLogic) tokenScopes(ctx context.Context, tokenID int64) string {
-	var scopes []string
-	_ = l.db.WithContext(ctx).Model(&model.OAuthAccessTokenScope{}).
-		Where("access_token_id = ?", tokenID).Order("scope ASC").Pluck("scope", &scopes).Error
-	return strings.Join(scopes, " ")
+func (l *OAuthGrantLogic) accessTokenScopes(ctx context.Context, tokenIDs []int64) map[int64]string {
+	result := make(map[int64]string, len(tokenIDs))
+	if len(tokenIDs) == 0 {
+		return result
+	}
+	var rows []model.OAuthAccessTokenScope
+	_ = l.db.WithContext(ctx).Where("access_token_id IN ?", tokenIDs).
+		Order("access_token_id ASC, scope ASC").Find(&rows).Error
+	group := make(map[int64][]string, len(tokenIDs))
+	for _, row := range rows {
+		group[row.AccessTokenID] = append(group[row.AccessTokenID], row.Scope)
+	}
+	for id, scopes := range group {
+		result[id] = strings.Join(scopes, " ")
+	}
+	return result
 }
 
-func (l *OAuthGrantLogic) refreshTokenScopes(ctx context.Context, tokenID int64) string {
-	var scopes []string
-	_ = l.db.WithContext(ctx).Model(&model.OAuthRefreshTokenScope{}).
-		Where("refresh_token_id = ?", tokenID).Order("scope ASC").Pluck("scope", &scopes).Error
-	return strings.Join(scopes, " ")
+func (l *OAuthGrantLogic) refreshTokenScopes(ctx context.Context, tokenIDs []int64) map[int64]string {
+	result := make(map[int64]string, len(tokenIDs))
+	if len(tokenIDs) == 0 {
+		return result
+	}
+	var rows []model.OAuthRefreshTokenScope
+	_ = l.db.WithContext(ctx).Where("refresh_token_id IN ?", tokenIDs).
+		Order("refresh_token_id ASC, scope ASC").Find(&rows).Error
+	group := make(map[int64][]string, len(tokenIDs))
+	for _, row := range rows {
+		group[row.RefreshTokenID] = append(group[row.RefreshTokenID], row.Scope)
+	}
+	for id, scopes := range group {
+		result[id] = strings.Join(scopes, " ")
+	}
+	return result
 }

@@ -54,12 +54,6 @@ func NewStore(db *gorm.DB) *Store {
 
 func (s *Store) create(ctx context.Context, subject subjectSpec, subjectID int64, expiresAt time.Time, meta Meta) (string, error) {
 	now := time.Now()
-	if err := s.db.WithContext(ctx).Where("expires_at < ?", now).Delete(&model.Session{}).Error; err != nil {
-		logger.Warn("session: 清理过期会话失败", logger.Err(err))
-	}
-	if err := s.Refresh.Cleanup(ctx, now); err != nil {
-		logger.Warn("session: 清理过期刷新令牌失败", logger.Err(err))
-	}
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("session: 生成会话 ID 失败: %w", err)
