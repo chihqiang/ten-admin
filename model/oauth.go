@@ -130,11 +130,13 @@ type OAuthRefreshToken struct {
 	SubjectID int64                    `gorm:"not null;index;comment:主体 ID" json:"subjectId"`
 	Scopes    []OAuthRefreshTokenScope `gorm:"foreignKey:RefreshTokenID" json:"scopes,omitempty"`
 	// FamilyID 用于刷新令牌重放时吊销整条令牌链。
-	FamilyID  string     `gorm:"size:64;not null;index;comment:令牌族 ID" json:"-"`
-	ExpiresAt time.Time  `gorm:"not null;index;comment:过期时间" json:"expiresAt"`
-	RevokedAt *time.Time `gorm:"index;comment:撤销时间" json:"revokedAt,omitempty"`
-	RotatedAt *time.Time `gorm:"index;comment:轮换时间" json:"rotatedAt,omitempty"`
-	CreatedAt time.Time  `gorm:"comment:创建时间" json:"createdAt"`
+	FamilyID string `gorm:"size:64;not null;index;comment:令牌族 ID" json:"-"`
+	// FamilyExpiresAt 是刷新令牌族的绝对过期时间；轮换只延长单个令牌，不会延长整个族。
+	FamilyExpiresAt time.Time  `gorm:"comment:令牌族绝对过期时间" json:"-"`
+	ExpiresAt       time.Time  `gorm:"not null;index;comment:过期时间" json:"expiresAt"`
+	RevokedAt       *time.Time `gorm:"index;comment:撤销时间" json:"revokedAt,omitempty"`
+	RotatedAt       *time.Time `gorm:"index;comment:轮换时间" json:"rotatedAt,omitempty"`
+	CreatedAt       time.Time  `gorm:"comment:创建时间" json:"createdAt"`
 }
 
 // TableName 返回刷新令牌表名。

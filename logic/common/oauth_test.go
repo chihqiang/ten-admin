@@ -17,6 +17,7 @@ import (
 	"chihqiang/ten-admin/database"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
+	"gorm.io/gorm"
 )
 
 func TestAuthorizeAccount(t *testing.T) {
@@ -75,4 +76,81 @@ func TestAuthorizeAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.OAuthSubjectAccount, code.SubjectType)
 	assert.EqualValues(t, 1, code.SubjectID)
+}
+
+// seedRefreshClient 创建启用的账号与 public OAuth 客户端，用于刷新令牌用例。
+func seedRefreshClient(t *testing.T) (*OAuthLogic, *gorm.DB, int64) {
+	t.Helper()
+	db, err := orm.New(orm.Config{
+		Driver:   orm.DriverSQLite,
+		Database: fmt.Sprintf("file:logic_oauth_refresh_%d?mode=memory&cache=shared", time.Now().UnixNano()),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = orm.Close(db) })
+	require.NoError(t, database.Migrate(db))
+
+	account := model.Account{Username: "oauth-subject", Password: "x", Status: model.StatusEnabled}
+	require.NoError(t, db.Create(&account).Error)
+
+	client := &model.OAuthClient{
+		ClientID: "refresh-client", Name: "Refresh Client",
+		SubjectTypes: "account", Status: model.StatusEnabled,
+	}
+	require.NoError(t, oauth.NewClientRepository(db).CreateClient(context.Background(), client,
+		[]string{"https://example.com/callback"}, []string{"refresh_token"}, []string{"profile"}))
+	return NewOAuthLogic(&svc.ServiceContext{DB: db}), db, account.ID
+}
+
+// TestRefreshRejectsExpiredFamily 验证刷新令牌族超过绝对有效期后不能再续期。
+func TestRefreshRejectsExpiredFamily(t *testing.T) {
+	logic, db, accountID := seedRefreshClient(t)
+	now := time.Now()
+	raw := "expired-family-token"
+	sum := sha256.Sum256([]byte(raw))
+	hash := hex.EncodeToString(sum[:])
+	require.NoError(t, oauth.NewTokenRepository(db).CreateRefreshToken(context.Background(), &model.OAuthRefreshToken{
+		TokenHash: hash, ClientID: "refresh-client", SubjectType: model.OAuthSubjectAccount,
+		SubjectID: accountID, FamilyID: hash,
+		FamilyExpiresAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour),
+	}, []string{"profile"}))
+
+	_, err := logic.Exchange(context.Background(), TokenRequest{
+		GrantType: "refresh_token", ClientID: "refresh-client", RefreshToken: raw,
+	})
+	require.ErrorIs(t, err, oauth.ErrTokenInvalid)
+
+	var stored model.OAuthRefreshToken
+	require.NoError(t, db.Where("token_hash = ?", hash).First(&stored).Error)
+	assert.NotNil(t, stored.RevokedAt, "过期令牌族应被撤销")
+}
+
+// TestRefreshFiltersScopesAndKeepsFamilyExpiry 验证刷新时按客户端当前 scope 裁剪，
+// 且新令牌不会延长令牌族的绝对过期时间。
+func TestRefreshFiltersScopesAndKeepsFamilyExpiry(t *testing.T) {
+	logic, db, accountID := seedRefreshClient(t)
+	now := time.Now()
+	familyExpires := now.Add(2 * time.Hour)
+	raw := "scope-filter-token"
+	sum := sha256.Sum256([]byte(raw))
+	hash := hex.EncodeToString(sum[:])
+	require.NoError(t, oauth.NewTokenRepository(db).CreateRefreshToken(context.Background(), &model.OAuthRefreshToken{
+		TokenHash: hash, ClientID: "refresh-client", SubjectType: model.OAuthSubjectAccount,
+		SubjectID: accountID, FamilyID: hash,
+		FamilyExpiresAt: familyExpires, ExpiresAt: now.Add(time.Hour),
+	}, []string{"profile", "email"}))
+
+	result, err := logic.Exchange(context.Background(), TokenRequest{
+		GrantType: "refresh_token", ClientID: "refresh-client", RefreshToken: raw,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "profile", result.Scope, "客户端已移除 email scope")
+
+	var rotated model.OAuthRefreshToken
+	nextSum := sha256.Sum256([]byte(result.RefreshToken))
+	require.NoError(t, db.Preload("Scopes").
+		Where("token_hash = ?", hex.EncodeToString(nextSum[:])).First(&rotated).Error)
+	assert.WithinDuration(t, familyExpires, rotated.FamilyExpiresAt, time.Second)
+	assert.False(t, rotated.ExpiresAt.After(familyExpires), "单令牌过期时间不能超过令牌族")
+	require.Len(t, rotated.Scopes, 1)
+	assert.Equal(t, "profile", rotated.Scopes[0].Scope)
 }

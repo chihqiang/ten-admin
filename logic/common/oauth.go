@@ -42,6 +42,10 @@ var (
 	ErrOIDCUnavailable = errors.New("oauth: OIDC 未启用")
 )
 
+// oauthRefreshTTL 是刷新令牌族的绝对有效期。轮换只延长单个令牌的过期时间，
+// 不会延长整个令牌族，避免被盗的 refresh token 被无限续期。
+const oauthRefreshTTL = 30 * 24 * time.Hour
+
 // Account 可申请的 OAuth scope。
 // OAuthLogic 处理 OAuth2 授权码签发和授权同意。
 type OAuthLogic struct {
@@ -213,6 +217,32 @@ func (l *OAuthLogic) newToken() (string, string, error) {
 }
 
 // normalizeScopes 去重并规范化 scope。
+// filterAllowedScopes 按客户端当前允许的 scope 裁剪刷新请求的 scope。
+// 客户端缩权后，旧 refresh token 不能继续换取已移除的 scope。
+func (l *OAuthLogic) filterAllowedScopes(requested, allowed []string) []string {
+	allowedSet := make(map[string]struct{}, len(allowed))
+	for _, scope := range allowed {
+		allowedSet[strings.TrimSpace(scope)] = struct{}{}
+	}
+	result := make([]string, 0, len(requested))
+	seen := make(map[string]struct{}, len(requested))
+	for _, scope := range requested {
+		scope = strings.TrimSpace(scope)
+		if scope == "" {
+			continue
+		}
+		if _, ok := allowedSet[scope]; !ok {
+			continue
+		}
+		if _, dup := seen[scope]; dup {
+			continue
+		}
+		seen[scope] = struct{}{}
+		result = append(result, scope)
+	}
+	return result
+}
+
 func (l *OAuthLogic) normalizeScopes(value string) []string {
 	seen := make(map[string]struct{})
 	result := make([]string, 0)
@@ -359,8 +389,9 @@ func (l *OAuthLogic) refresh(ctx context.Context, client *model.OAuthClient, req
 	if !slices.Contains(grants, "refresh_token") {
 		return nil, ErrInvalidGrantType
 	}
+	now := l.now()
 	hash := sha256.Sum256([]byte(req.RefreshToken))
-	old, err := l.tokens.FindRefreshToken(ctx, hex.EncodeToString(hash[:]), l.now())
+	old, err := l.tokens.FindRefreshToken(ctx, hex.EncodeToString(hash[:]), now)
 	if err != nil {
 		return nil, oauth.ErrTokenInvalid
 	}
@@ -373,34 +404,74 @@ func (l *OAuthLogic) refresh(ctx context.Context, client *model.OAuthClient, req
 	}
 	if !active {
 		// 主体已被禁用或删除：吊销整条刷新链，禁止继续续期。
-		_ = l.tokens.RevokeFamily(ctx, old.FamilyID, l.now())
+		_ = l.tokens.RevokeFamily(ctx, old.FamilyID, now)
 		return nil, oauth.ErrTokenInvalid
 	}
-	scopes := make([]string, 0, len(old.Scopes))
+
+	// 令牌族绝对过期：轮换不能突破首次签发时确定的截止时间。
+	familyExpires := old.FamilyExpiresAt
+	if familyExpires.IsZero() {
+		familyExpires = old.CreatedAt.Add(oauthRefreshTTL)
+	}
+	if !now.Before(familyExpires) {
+		_ = l.tokens.RevokeFamily(ctx, old.FamilyID, now)
+		return nil, oauth.ErrTokenInvalid
+	}
+
+	// 客户端可能已经缩权：按当前允许的 scope 裁剪，不能沿用旧 refresh 的 scope。
+	allowed, err := l.clients.GetClientScopes(ctx, client.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	requested := make([]string, 0, len(old.Scopes))
 	for _, item := range old.Scopes {
-		scopes = append(scopes, item.Scope)
+		requested = append(requested, item.Scope)
+	}
+	scopes := l.filterAllowedScopes(requested, allowed)
+	if len(scopes) == 0 {
+		return nil, ErrInvalidScope
+	}
+
+	// 先完成 id_token，再进入事务；避免 token 已提交后 id_token 失败留下半成品。
+	idToken, err := l.idToken(ctx, old.ClientID, old.SubjectType, old.SubjectID, scopes, "", "", 0)
+	if err != nil {
+		return nil, err
 	}
 	nextRaw, nextHash, err := l.newToken()
 	if err != nil {
 		return nil, err
 	}
+	tokenExpires := now.Add(oauthRefreshTTL)
+	if tokenExpires.After(familyExpires) {
+		tokenExpires = familyExpires
+	}
 	next := &model.OAuthRefreshToken{
 		TokenHash: nextHash, ClientID: old.ClientID, SubjectType: old.SubjectType,
-		SubjectID: old.SubjectID, ExpiresAt: l.now().Add(30 * 24 * time.Hour),
+		SubjectID: old.SubjectID, FamilyExpiresAt: familyExpires, ExpiresAt: tokenExpires,
 	}
-	if _, err := l.tokens.RotateRefreshToken(ctx, old.TokenHash, next, scopes, l.now()); err != nil {
-		return nil, oauth.ErrTokenInvalid
-	}
-	result, err := l.issueAccess(ctx, old.ClientID, old.SubjectType, old.SubjectID, scopes)
+	var result *TokenResult
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tokens := oauth.NewTokenRepository(tx)
+		if _, err := tokens.RotateRefreshToken(ctx, old.TokenHash, next, scopes, now); err != nil {
+			return err
+		}
+		res, err := l.issueAccess(ctx, tokens, old.ClientID, old.SubjectType, old.SubjectID, scopes)
+		if err != nil {
+			return err
+		}
+		result = res
+		return nil
+	})
 	if err != nil {
+		// 业务错误统一映射为 invalid_grant；数据库等基础设施错误原样返回，
+		// 避免把 5xx 误报成"刷新令牌无效"。
+		if errors.Is(err, oauth.ErrTokenInvalid) || errors.Is(err, oauth.ErrTokenReplay) {
+			return nil, oauth.ErrTokenInvalid
+		}
 		return nil, err
 	}
 	result.RefreshToken = nextRaw
-	if idToken, err := l.idToken(ctx, old.ClientID, old.SubjectType, old.SubjectID, scopes, "", "", 0); err != nil {
-		return nil, err
-	} else {
-		result.IDToken = idToken
-	}
+	result.IDToken = idToken
 	return result, nil
 }
 
@@ -409,28 +480,40 @@ func (l *OAuthLogic) issue(ctx context.Context, client *model.OAuthClient, subje
 	if err != nil {
 		return nil, err
 	}
-	refresh := &model.OAuthRefreshToken{
-		TokenHash: refreshHash, ClientID: client.ClientID, SubjectType: subjectType,
-		SubjectID: subjectID, FamilyID: refreshHash, ExpiresAt: l.now().Add(30 * 24 * time.Hour),
-	}
-	// 先创建 refresh token，确保刷新链有 family 标识。
-	if err := l.tokens.CreateRefreshToken(ctx, refresh, scopes); err != nil {
+	// 先完成 id_token，再进入事务；避免 token 已提交后 id_token 失败留下半成品。
+	idToken, err := l.idToken(ctx, client.ClientID, subjectType, subjectID, scopes, nonce, sessionID, authTime)
+	if err != nil {
 		return nil, err
 	}
-	result, err := l.issueAccess(ctx, client.ClientID, subjectType, subjectID, scopes)
+	now := l.now()
+	familyExpires := now.Add(oauthRefreshTTL)
+	refresh := &model.OAuthRefreshToken{
+		TokenHash: refreshHash, ClientID: client.ClientID, SubjectType: subjectType,
+		SubjectID: subjectID, FamilyID: refreshHash,
+		FamilyExpiresAt: familyExpires, ExpiresAt: familyExpires,
+	}
+	var result *TokenResult
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tokens := oauth.NewTokenRepository(tx)
+		if err := tokens.CreateRefreshToken(ctx, refresh, scopes); err != nil {
+			return err
+		}
+		res, err := l.issueAccess(ctx, tokens, client.ClientID, subjectType, subjectID, scopes)
+		if err != nil {
+			return err
+		}
+		result = res
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 	result.RefreshToken = refreshRaw
-	if idToken, err := l.idToken(ctx, client.ClientID, subjectType, subjectID, scopes, nonce, sessionID, authTime); err != nil {
-		return nil, err
-	} else {
-		result.IDToken = idToken
-	}
+	result.IDToken = idToken
 	return result, nil
 }
 
-func (l *OAuthLogic) issueAccess(ctx context.Context, clientID, subjectType string, subjectID int64, scopes []string) (*TokenResult, error) {
+func (l *OAuthLogic) issueAccess(ctx context.Context, tokens *oauth.TokenRepository, clientID, subjectType string, subjectID int64, scopes []string) (*TokenResult, error) {
 	raw, hash, err := l.newToken()
 	if err != nil {
 		return nil, err
@@ -439,7 +522,7 @@ func (l *OAuthLogic) issueAccess(ctx context.Context, clientID, subjectType stri
 		TokenHash: hash, ClientID: clientID, SubjectType: subjectType,
 		SubjectID: subjectID, ExpiresAt: l.now().Add(time.Hour),
 	}
-	if err := l.tokens.CreateAccessToken(ctx, token, scopes); err != nil {
+	if err := tokens.CreateAccessToken(ctx, token, scopes); err != nil {
 		return nil, err
 	}
 	return &TokenResult{
