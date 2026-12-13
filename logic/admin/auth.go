@@ -55,6 +55,10 @@ const (
 	maxAvatarLen   = 255
 )
 
+// stepUpLockIP 是 Passkey 敏感操作失败计数的合成 IP。使用固定值让计数
+// 按账号聚合，避免攻击者切换 IP 绕过锁定。
+const stepUpLockIP = "passkey-stepup"
+
 // AuthLogic 处理登录、当前账号信息与改密。
 type AuthLogic struct {
 	db            *gorm.DB
@@ -67,6 +71,7 @@ type AuthLogic struct {
 	refreshExpire time.Duration
 	limiter       *kit.Limiter
 	audit         *AuditLogic
+	oauth         *commonlogic.OAuthLogic
 	dummyOnce     sync.Once
 	dummyHash     string
 }
@@ -90,6 +95,7 @@ func NewAuthLogic(core *svc.ServiceContext) *AuthLogic {
 		refreshExpire: refreshExpire,
 		limiter:       core.LoginLimiter,
 		audit:         NewAuditLogic(core),
+		oauth:         commonlogic.NewOAuthLogic(core),
 	}
 }
 
@@ -214,22 +220,29 @@ func (l *AuthLogic) AllowPasskeyStepUp(ctx context.Context, uid int64, clientIP 
 }
 
 // VerifyPassword 校验当前账号密码，用于 Passkey 管理等敏感操作。
+// 失败次数与密码登录共用锁定策略：达到阈值后即使密码正确也会被临时锁定，
+// 防止攻击者切换 IP 暴力猜测。
 func (l *AuthLogic) VerifyPassword(ctx context.Context, uid int64, password string) error {
 	if strings.TrimSpace(password) == "" {
 		return ErrOldPasswordMismatch
 	}
 	var account model.Account
 	if err := l.db.WithContext(ctx).
-		Select("id", "password").
+		Select("id", "username", "password").
 		First(&account, uid).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrInvalidCredentials
 		}
 		return fmt.Errorf("auth: 查询账号密码失败: %w", err)
 	}
+	if err := l.ensureNotLocked(ctx, account.Username, stepUpLockIP); err != nil {
+		return err
+	}
 	if !hash.BcryptMatch(account.Password, password) {
+		l.recordLoginFailure(ctx, account.Username, stepUpLockIP)
 		return ErrOldPasswordMismatch
 	}
+	l.resetLoginFailures(ctx, account.Username, stepUpLockIP)
 	return nil
 }
 
@@ -447,6 +460,19 @@ func (l *AuthLogic) LogoutAll(ctx context.Context, uid int64) error {
 	return l.sessions.RevokeAll(ctx, uid)
 }
 
+// RevokeAllCredentials 吊销账号的全部会话与 OAuth 令牌。改密、重置 Passkey
+// 等安全事件必须同时撤销两者，避免旧令牌继续访问第三方应用。
+func (l *AuthLogic) RevokeAllCredentials(ctx context.Context, uid int64) error {
+	var sessionErr, tokenErr error
+	if l.sessions != nil {
+		sessionErr = l.sessions.RevokeAll(ctx, uid)
+	}
+	if l.oauth != nil {
+		tokenErr = l.oauth.RevokeSubjectTokens(ctx, model.OAuthSubjectAccount, uid)
+	}
+	return errors.Join(sessionErr, tokenErr)
+}
+
 // loginAttemptKey 归一化账号，避免大小写或首尾空格绕过失败计数。
 func (l *AuthLogic) loginAttemptKey(username string) string {
 	return strings.ToLower(strings.TrimSpace(username))
@@ -658,8 +684,8 @@ func (l *AuthLogic) ChangePassword(ctx context.Context, uid int64, req *ChangePa
 	if err := l.passwords.Set(ctx, &account, req.NewPassword, false); err != nil {
 		return err
 	}
-	// 改密后让所有已签发 token 失效，客户端需要重新登录。
-	return l.sessions.RevokeAll(ctx, uid)
+	// 改密后让所有已签发 token 与 OAuth 令牌失效，客户端需要重新登录。
+	return l.RevokeAllCredentials(ctx, uid)
 }
 
 // UpdateProfileRequest 是修改本人资料的入参。状态、部门与角色不在此开放，

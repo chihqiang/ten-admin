@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"chihqiang/ten-admin/config"
 	"chihqiang/ten-admin/core/repository/authz"
 	"chihqiang/ten-admin/model"
+	"chihqiang/ten-admin/svc"
 )
 
 // newTestPasskeyLogic 组装 PasskeyLogic；测试只覆盖管理操作，不需要启用 WebAuthn。
@@ -94,4 +97,20 @@ func TestResetPasskeyRejectsOutOfScopeAccount(t *testing.T) {
 	require.NoError(t, database.Model(&model.AccountIdentity{}).
 		Where("account_id = ?", target.ID).Count(&count).Error)
 	assert.EqualValues(t, 1, count, "数据范围外的凭证不应被删除")
+}
+
+// TestPasskeyStepUpLocksAfterFailures 验证敏感操作的密码校验失败会累计并锁定，
+// 即使随后输入正确密码也不能继续。
+func TestPasskeyStepUpLocksAfterFailures(t *testing.T) {
+	database := newTestDB(t)
+	account := seedAccount(t, database, "vault", "correct-password", model.StatusEnabled)
+	auth := NewAuthLogic(newTestAuthCore(t, database, func(core *svc.ServiceContext) {
+		core.Config.Security.Login = config.LoginSecurity{MaxFailures: 3, LockDuration: time.Minute}
+	}))
+
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		require.ErrorIs(t, auth.VerifyPassword(ctx, account.ID, "wrong-password"), ErrOldPasswordMismatch)
+	}
+	require.ErrorIs(t, auth.VerifyPassword(ctx, account.ID, "correct-password"), ErrLoginLocked)
 }

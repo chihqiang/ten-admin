@@ -32,13 +32,13 @@ type User struct {
 	Avatar   string `gorm:"size:255;comment:头像地址" json:"avatar"`
 	Phone    string `gorm:"size:32;index;comment:手机号" json:"phone"`
 	Email    string `gorm:"size:128;index;comment:邮箱" json:"email"`
-	Status   int8   `gorm:"not null;comment:状态：0 禁用 1 启用" json:"status"`
+	Status   int8   `gorm:"not null;index:idx_ten_users_status;comment:状态：0 禁用 1 启用" json:"status"`
 	// Points 是可用于兑换奖励的积分，不能提现。
 	Points int64 `gorm:"not null;default:0;comment:积分" json:"points"`
 	// Balance 是账户余额，单位：分。展示时再换算成元。
 	Balance     int64          `gorm:"not null;default:0;comment:余额（分）" json:"balance"`
-	LastLoginAt *time.Time     `gorm:"comment:最后登录时间" json:"lastLoginAt"`
-	CreatedAt   time.Time      `gorm:"comment:创建时间" json:"createdAt"`
+	LastLoginAt *time.Time     `gorm:"index:idx_ten_users_last_login_at;comment:最后登录时间" json:"lastLoginAt"`
+	CreatedAt   time.Time      `gorm:"index:idx_ten_users_created_at;comment:创建时间" json:"createdAt"`
 	UpdatedAt   time.Time      `gorm:"comment:更新时间" json:"updatedAt"`
 	DeletedAt   gorm.DeletedAt `gorm:"index;comment:删除时间" json:"-"`
 }

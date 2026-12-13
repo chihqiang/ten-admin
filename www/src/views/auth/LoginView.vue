@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, Loader2, LockKeyhole, Shield
 
 import BrandMark from "@/components/brand/BrandMark.vue";
 import { ApiError } from "@/lib/client";
+import { safeInternalPath } from "@/lib/url";
 import { authApi } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
 import { useSiteStore } from "@/stores/site";
@@ -28,11 +29,8 @@ const captchaEnabled = computed(() => site.captchaEnabled);
 const captcha = ref<{ captchaId: string; image: string } | null>(null);
 const captchaCode = ref("");
 
-/** 登录成功后的站内跳转地址。 */
-const redirect = computed(() => {
-  const value = route.query.redirect;
-  return typeof value === "string" && value.startsWith("/user") ? value : "/user";
-});
+/** 登录成功后的站内跳转地址；同时拦截 `//evil.com` 等开放重定向。 */
+const redirect = computed(() => safeInternalPath(route.query.redirect, "/user"));
 const registered = computed(() => route.query.registered === "1");
 
 /** 获取登录配置和验证码。 */

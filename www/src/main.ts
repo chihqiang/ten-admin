@@ -8,6 +8,7 @@ import { setFatalError } from "@/lib/fatal-error";
 import "@/assets/main.css";
 
 const app = createApp(App);
+const pinia = createPinia();
 
 // Vue 组件树之外的异常也进入统一错误页。
 app.config.errorHandler = (error) => setFatalError(error);
@@ -15,6 +16,7 @@ app.config.errorHandler = (error) => setFatalError(error);
 router.onError((error) => setFatalError(error));
 // 未处理的 Promise 拒绝同样兜底。
 window.addEventListener("unhandledrejection", (event) => setFatalError(event.reason));
-app.use(createPinia());
+app.use(pinia);
 app.use(router);
+
 app.mount("#app");

@@ -350,40 +350,38 @@ func (l *DashboardLogic) countAccounts(ctx context.Context, predicate authz.Pred
 	if !all {
 		base = predicate.FilterAccounts(base)
 	}
-	var total int64
-	if err := base.Count(&total).Error; err != nil {
+	// 一次扫描同时得到总数与启用数，避免同一张表 COUNT 两遍。
+	var row struct {
+		Total   int64
+		Enabled int64
+	}
+	if err := base.Select(
+		"COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS enabled",
+		model.StatusEnabled,
+	).Scan(&row).Error; err != nil {
 		return AccountStats{}, fmt.Errorf("dashboard: 统计账号失败: %w", err)
 	}
-	var enabled int64
-	enabledQuery := l.db.WithContext(ctx).Model(&model.Account{}).
-		Where("status = ?", model.StatusEnabled)
-	if !all {
-		enabledQuery = predicate.FilterAccounts(enabledQuery)
-	}
-	if err := enabledQuery.Count(&enabled).Error; err != nil {
-		return AccountStats{}, fmt.Errorf("dashboard: 统计启用账号失败: %w", err)
-	}
-	return AccountStats{Total: total, Enabled: enabled, Disabled: total - enabled}, nil
+	return AccountStats{Total: row.Total, Enabled: row.Enabled, Disabled: row.Total - row.Enabled}, nil
 }
 
 func (l *DashboardLogic) countUsers(ctx context.Context) (UserStats, error) {
-	var total int64
-	if err := l.db.WithContext(ctx).Model(&model.User{}).Count(&total).Error; err != nil {
-		return UserStats{}, fmt.Errorf("dashboard: 统计用户失败: %w", err)
-	}
-	var enabled int64
-	if err := l.db.WithContext(ctx).Model(&model.User{}).
-		Where("status = ?", model.StatusEnabled).Count(&enabled).Error; err != nil {
-		return UserStats{}, fmt.Errorf("dashboard: 统计启用用户失败: %w", err)
-	}
 	now := time.Now()
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	var todayNew int64
-	if err := l.db.WithContext(ctx).Model(&model.User{}).
-		Where("created_at >= ?", todayStart).Count(&todayNew).Error; err != nil {
-		return UserStats{}, fmt.Errorf("dashboard: 统计今日新增用户失败: %w", err)
+	// 总数、启用数、今日新增合并为一次查询。
+	var row struct {
+		Total    int64
+		Enabled  int64
+		TodayNew int64
 	}
-	return UserStats{Total: total, Enabled: enabled, Disabled: total - enabled, TodayNew: todayNew}, nil
+	if err := l.db.WithContext(ctx).Model(&model.User{}).Select(
+		"COUNT(*) AS total, "+
+			"COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS enabled, "+
+			"COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS today_new",
+		model.StatusEnabled, todayStart,
+	).Scan(&row).Error; err != nil {
+		return UserStats{}, fmt.Errorf("dashboard: 统计用户失败: %w", err)
+	}
+	return UserStats{Total: row.Total, Enabled: row.Enabled, Disabled: row.Total - row.Enabled, TodayNew: row.TodayNew}, nil
 }
 
 func (l *DashboardLogic) countDepts(ctx context.Context, predicate authz.Predicate, all bool) (int64, error) {
@@ -429,6 +427,7 @@ func (l *DashboardLogic) count(ctx context.Context, entity any, where string, ar
 }
 
 // loginTrend 返回最近 days 天（含今天）的登录趋势与今天统计。
+// 按天在 SQL 中聚合，避免把整段登录日志读进内存。
 func (l *DashboardLogic) loginTrend(ctx context.Context, days int, ids []int64, all bool) ([]LoginTrendPoint, LoginStats, error) {
 	if days <= 0 {
 		days = 7
@@ -437,38 +436,31 @@ func (l *DashboardLogic) loginTrend(ctx context.Context, days int, ids []int64, 
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	start := today.AddDate(0, 0, -(days - 1))
 
-	query := l.db.WithContext(ctx).
-		Select("success", "created_at").
-		Where("created_at >= ?", start)
-	if !all {
-		if len(ids) == 0 {
-			query = query.Where("1 = 0")
-		} else {
-			query = query.Where("account_id IN ?", ids)
-		}
-	}
-	var logs []model.LoginLog
-	if err := query.Find(&logs).Error; err != nil {
-		return nil, LoginStats{}, fmt.Errorf("dashboard: 查询登录趋势失败: %w", err)
-	}
-
 	points := make([]LoginTrendPoint, days)
-	index := make(map[string]int, days)
 	for i := 0; i < days; i++ {
-		date := start.AddDate(0, 0, i).Format("2006-01-02")
-		points[i] = LoginTrendPoint{Date: date}
-		index[date] = i
-	}
-	for _, log := range logs {
-		date := log.CreatedAt.In(now.Location()).Format("2006-01-02")
-		i, ok := index[date]
-		if !ok {
-			continue
+		dayStart := start.AddDate(0, 0, i)
+		dayEnd := dayStart.AddDate(0, 0, 1)
+		query := l.db.WithContext(ctx).Model(&model.LoginLog{}).
+			Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN success THEN 1 ELSE 0 END), 0) AS success").
+			Where("created_at >= ? AND created_at < ?", dayStart, dayEnd)
+		if !all {
+			if len(ids) == 0 {
+				query = query.Where("1 = 0")
+			} else {
+				query = query.Where("account_id IN ?", ids)
+			}
 		}
-		if log.Success {
-			points[i].Success++
-		} else {
-			points[i].Failed++
+		var row struct {
+			Total   int64
+			Success int64
+		}
+		if err := query.Scan(&row).Error; err != nil {
+			return nil, LoginStats{}, fmt.Errorf("dashboard: 查询登录趋势失败: %w", err)
+		}
+		points[i] = LoginTrendPoint{
+			Date:    dayStart.Format("2006-01-02"),
+			Success: row.Success,
+			Failed:  row.Total - row.Success,
 		}
 	}
 	last := points[days-1]

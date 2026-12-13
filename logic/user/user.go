@@ -44,6 +44,7 @@ type UserLogic struct {
 	db        *gorm.DB
 	passwords *commonlogic.PasswordLogic
 	sessions  session.UserSession
+	oauth     *commonlogic.OAuthLogic
 }
 
 // NewUserLogic 创建 UserLogic。core.UserSession 可为 nil，仅用于测试。
@@ -52,6 +53,7 @@ func NewUserLogic(core *svc.ServiceContext) *UserLogic {
 		db:        core.DB,
 		passwords: commonlogic.NewPasswordLogic(core),
 		sessions:  core.UserSession,
+		oauth:     commonlogic.NewOAuthLogic(core),
 	}
 }
 
@@ -255,7 +257,23 @@ func (l *UserLogic) Update(ctx context.Context, id int64, req *UpdateUserRequest
 	if err := l.db.WithContext(ctx).Model(user).Updates(updates).Error; err != nil {
 		return nil, fmt.Errorf("user: 更新用户失败: %w", err)
 	}
+	if req.Status != nil && *req.Status == model.StatusDisabled {
+		_ = l.revokeCredentials(ctx, id)
+	}
 	return l.Get(ctx, user.ID)
+}
+
+// revokeCredentials 让用户的会话与 OAuth 令牌全部失效。用于禁用、重置密码、
+// 删除等安全事件；两件事独立执行，不能因为一个失败跳过另一个。
+func (l *UserLogic) revokeCredentials(ctx context.Context, id int64) error {
+	var sessionErr, tokenErr error
+	if l.sessions != nil {
+		sessionErr = l.sessions.RevokeAll(ctx, id)
+	}
+	if l.oauth != nil {
+		tokenErr = l.oauth.RevokeSubjectTokens(ctx, model.OAuthSubjectUser, id)
+	}
+	return errors.Join(sessionErr, tokenErr)
 }
 
 // SetStatus 启用/禁用用户。
@@ -271,8 +289,8 @@ func (l *UserLogic) SetStatus(ctx context.Context, id int64, status int8) error 
 	if result.RowsAffected == 0 {
 		return ErrUserNotFound
 	}
-	if status == model.StatusDisabled && l.sessions != nil {
-		_ = l.sessions.RevokeAll(ctx, id)
+	if status == model.StatusDisabled {
+		_ = l.revokeCredentials(ctx, id)
 	}
 	return nil
 }
@@ -294,9 +312,7 @@ func (l *UserLogic) ResetPassword(ctx context.Context, id int64, password string
 	if result.RowsAffected == 0 {
 		return ErrUserNotFound
 	}
-	if l.sessions != nil {
-		_ = l.sessions.RevokeAll(ctx, id)
-	}
+	_ = l.revokeCredentials(ctx, id)
 	return nil
 }
 
@@ -309,9 +325,7 @@ func (l *UserLogic) Delete(ctx context.Context, id int64) error {
 	if result.RowsAffected == 0 {
 		return ErrUserNotFound
 	}
-	if l.sessions != nil {
-		_ = l.sessions.RevokeAll(ctx, id)
-	}
+	_ = l.revokeCredentials(ctx, id)
 	return nil
 }
 

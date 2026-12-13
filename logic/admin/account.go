@@ -50,6 +50,7 @@ type AccountLogic struct {
 	authz     *authz.Authorizer
 	sessions  session.AccountSession
 	passwords *commonlogic.PasswordLogic
+	oauth     *commonlogic.OAuthLogic
 }
 
 // NewAccountLogic 创建 AccountLogic。
@@ -59,6 +60,7 @@ func NewAccountLogic(core *svc.ServiceContext) *AccountLogic {
 		authz:     core.Authz,
 		sessions:  core.AccountSession,
 		passwords: commonlogic.NewPasswordLogic(core),
+		oauth:     commonlogic.NewOAuthLogic(core),
 	}
 }
 
@@ -357,7 +359,7 @@ func (l *AccountLogic) Update(ctx context.Context, operatorID, id int64, req *Up
 		invalidateErr = l.authz.Invalidate(ctx, id)
 	}
 	if req.Status != nil && *req.Status == model.StatusDisabled {
-		revokeErr = l.revokeSessions(ctx, id)
+		revokeErr = l.revokeCredentials(ctx, id)
 	}
 	if invalidateErr != nil || revokeErr != nil {
 		return nil, errors.Join(invalidateErr, revokeErr)
@@ -389,7 +391,7 @@ func (l *AccountLogic) Delete(ctx context.Context, operatorID, id int64) error {
 		return ErrAccountNotFound
 	}
 	invalidateErr := l.authz.Invalidate(ctx, id)
-	revokeErr := l.revokeSessions(ctx, id)
+	revokeErr := l.revokeCredentials(ctx, id)
 	if invalidateErr != nil || revokeErr != nil {
 		return fmt.Errorf("account: 清理账号授权失败: %w", errors.Join(invalidateErr, revokeErr))
 	}
@@ -429,7 +431,7 @@ func (l *AccountLogic) SetStatus(ctx context.Context, operatorID, id int64, stat
 	if status != model.StatusDisabled {
 		return invalidateErr
 	}
-	revokeErr := l.revokeSessions(ctx, id)
+	revokeErr := l.revokeCredentials(ctx, id)
 	if invalidateErr != nil || revokeErr != nil {
 		return errors.Join(invalidateErr, revokeErr)
 	}
@@ -455,7 +457,7 @@ func (l *AccountLogic) ResetPassword(ctx context.Context, operatorID, id int64, 
 	if err := l.passwords.Set(ctx, account, newPassword, true); err != nil {
 		return err
 	}
-	return l.revokeSessions(ctx, id)
+	return l.revokeCredentials(ctx, id)
 }
 
 // AssignRoles 覆盖账号的角色集合。操作者只能授予自己有权授予的角色；
@@ -581,10 +583,15 @@ func (l *AccountLogic) ensureDeptExists(ctx context.Context, deptID int64) error
 	return nil
 }
 
-// revokeSessions 让账号已签发的 token 全部失效。
-func (l *AccountLogic) revokeSessions(ctx context.Context, uid int64) error {
-	if l.sessions == nil {
-		return nil
+// revokeCredentials 让账号已签发的会话与 OAuth 令牌全部失效。用于禁用、
+// 重置密码、删除等安全事件；两件事独立执行，不能因为一个失败跳过另一个。
+func (l *AccountLogic) revokeCredentials(ctx context.Context, uid int64) error {
+	var sessionErr, tokenErr error
+	if l.sessions != nil {
+		sessionErr = l.sessions.RevokeAll(ctx, uid)
 	}
-	return l.sessions.RevokeAll(ctx, uid)
+	if l.oauth != nil {
+		tokenErr = l.oauth.RevokeSubjectTokens(ctx, model.OAuthSubjectAccount, uid)
+	}
+	return errors.Join(sessionErr, tokenErr)
 }

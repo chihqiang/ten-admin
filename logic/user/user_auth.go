@@ -63,6 +63,7 @@ type UserAuthLogic struct {
 	passwords     *commonlogic.PasswordLogic
 	refreshExpire time.Duration
 	limiter       *kit.Limiter
+	oauth         *commonlogic.OAuthLogic
 }
 
 // NewUserAuthLogic 创建 UserAuthLogic。
@@ -81,6 +82,7 @@ func NewUserAuthLogic(core *svc.ServiceContext) *UserAuthLogic {
 		passwords:     commonlogic.NewPasswordLogic(core),
 		refreshExpire: refreshExpire,
 		limiter:       core.UserLoginLimiter,
+		oauth:         commonlogic.NewOAuthLogic(core),
 	}
 }
 
@@ -331,6 +333,19 @@ func (l *UserAuthLogic) RevokeSession(ctx context.Context, userID int64, sid str
 	return l.sessions.Revoke(ctx, userID, sid)
 }
 
+// revokeCredentials 让用户的会话与 OAuth 令牌全部失效。注销、改密等安全事件
+// 必须同时撤销两者，避免旧令牌继续访问第三方应用。
+func (l *UserAuthLogic) revokeCredentials(ctx context.Context, userID int64) error {
+	var sessionErr, tokenErr error
+	if l.sessions != nil {
+		sessionErr = l.sessions.RevokeAll(ctx, userID)
+	}
+	if l.oauth != nil {
+		tokenErr = l.oauth.RevokeSubjectTokens(ctx, model.OAuthSubjectUser, userID)
+	}
+	return errors.Join(sessionErr, tokenErr)
+}
+
 // DeleteUserAccountRequest 是用户注销账号入参。
 type DeleteUserAccountRequest struct {
 	Password string `json:"password"`
@@ -352,7 +367,7 @@ func (l *UserAuthLogic) DeleteAccount(ctx context.Context, userID int64, passwor
 	if err := l.db.WithContext(ctx).Delete(&model.User{}, userID).Error; err != nil {
 		return fmt.Errorf("user-auth: 注销用户失败: %w", err)
 	}
-	return l.sessions.RevokeAll(ctx, userID)
+	return l.revokeCredentials(ctx, userID)
 }
 
 // Profile 返回当前用户资料。
@@ -452,5 +467,5 @@ func (l *UserAuthLogic) ChangePassword(ctx context.Context, userID int64, req *C
 		Update("password", encoded).Error; err != nil {
 		return fmt.Errorf("user-auth: 更新密码失败: %w", err)
 	}
-	return l.sessions.RevokeAll(ctx, userID)
+	return l.revokeCredentials(ctx, userID)
 }

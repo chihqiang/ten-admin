@@ -538,7 +538,7 @@ func (l *PasskeyLogic) ResetForAccount(ctx context.Context, operatorID, accountI
 	if result.Error != nil {
 		return 0, fmt.Errorf("passkey: 重置凭证失败: %w", result.Error)
 	}
-	if err := l.auth.LogoutAll(ctx, accountID); err != nil {
+	if err := l.auth.RevokeAllCredentials(ctx, accountID); err != nil {
 		return result.RowsAffected, fmt.Errorf("passkey: 吊销账号会话失败: %w", err)
 	}
 	return result.RowsAffected, nil

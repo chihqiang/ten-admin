@@ -17,11 +17,11 @@ type Attachment struct {
 	ID   int64  `gorm:"primaryKey;autoIncrement;comment:主键" json:"id"`
 	Name string `gorm:"size:255;comment:原始附件名" json:"name"` // 原始附件名
 	// Path 是存储桶内的相对对象路径，例如 2026/11/27/<hash>.png。
-	Path string `gorm:"size:255;index;comment:相对存储路径" json:"path"`
+	Path string `gorm:"size:255;index:idx_ten_attachments_path_driver,priority:1;comment:相对存储路径" json:"path"`
 	// URL 由 Driver + Path 在读取时动态生成，不写入数据库。
 	URL string `gorm:"-" json:"url"`
 	// Driver 是存储驱动，例如 local / oss / cos / kodo。
-	Driver string `gorm:"size:32;index;comment:存储驱动" json:"driver"`
+	Driver string `gorm:"size:32;index:idx_ten_attachments_path_driver,priority:2;comment:存储驱动" json:"driver"`
 	// Bucket 是附件写入时的存储桶快照；local 驱动为空。
 	Bucket string `gorm:"size:128;index;default:'';comment:存储桶" json:"bucket"`
 	Mime   string `gorm:"size:128;index;comment:MIME 类型" json:"mime"`

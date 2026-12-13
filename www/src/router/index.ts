@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 
+import { ApiError, client } from "@/lib/client";
 import { useAuthStore } from "@/stores/auth";
 
 /** 用户端路由：官网、登录注册、个人中心。 */
@@ -35,9 +36,19 @@ const router = createRouter({
   ],
 });
 
-/** 登录态校验：受保护页面先恢复本地会话，必要时刷新资料。 */
-router.beforeEach(async (to) => {
+// 刷新令牌确认失效（401）时统一清理 Pinia 并跳转登录页。回调里惰性
+// 获取 store，避免路由模块在 Pinia 安装前就被求值。
+client.setUnauthorizedHandler(() => {
   const auth = useAuthStore();
+  auth.clear();
+  const current = router.currentRoute.value;
+  if (current.name !== "login") {
+    void router.replace({ name: "login", query: { redirect: current.fullPath } });
+  }
+});
+
+/** 登录态校验：受保护页面先恢复本地会话，必要时刷新资料。 */
+router.beforeEach(async (to) => {  const auth = useAuthStore();
   auth.hydrate();
 
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
@@ -47,8 +58,11 @@ router.beforeEach(async (to) => {
   if (to.meta.requiresAuth && !auth.user) {
     try {
       await auth.refreshProfile();
-    } catch {
-      return { name: "login", query: { redirect: to.fullPath } };
+    } catch (error) {
+      // 只有确认会话失效才跳登录；网络/5xx 保留会话，让页面展示错误。
+      if (error instanceof ApiError && error.status === 401) {
+        return { name: "login", query: { redirect: to.fullPath } };
+      }
     }
   }
   return true;

@@ -8,6 +8,7 @@ import BrandMark from "@/components/brand/BrandMark.vue";
 import { paymentApi } from "@/api/payment";
 import type { PublicPayment } from "@/api/payment";
 import { ApiError } from "@/lib/client";
+import { safeInternalPath } from "@/lib/url";
 import { dateTime, money } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { useAuthStore } from "@/stores/auth";
@@ -42,11 +43,8 @@ const deadlineText = computed(() => data.value?.expiresAt ? `有效期至 ${date
 /** 只有待支付、支付中的支付单可以继续支付；倒计时结束后立即视为过期。 */
 const payable = computed(() => (data.value?.status === "pending" || data.value?.status === "paying") && (!hasDeadline.value || remaining.value > 0));
 const paid = computed(() => data.value?.status === "paid");
-/** 支付完成后的安全返回地址。 */
-const returnTo = computed(() => {
-  const target = data.value?.returnUrl;
-  return target && target.startsWith("/") ? target : "/user";
-});
+/** 支付完成后的安全返回地址；只接受同源站内路径。 */
+const returnTo = computed(() => safeInternalPath(data.value?.returnUrl, "/user"));
 
 /** 加载公开支付摘要。 */
 async function load() {
@@ -73,7 +71,7 @@ async function payBalance() {
   try {
     await paymentApi.payBalance(token);
     toast.success("支付成功");
-    await router.replace(data.value.returnUrl || "/user");
+    await router.replace(returnTo.value);
   } catch (err) {
     toast.error("支付失败", err instanceof ApiError ? err.message : "请稍后重试");
   } finally {

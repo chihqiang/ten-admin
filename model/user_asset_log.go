@@ -18,8 +18,8 @@ const (
 // UserAssetLog 是用户积分/余额的不可变流水记录。
 type UserAssetLog struct {
 	ID           int64  `gorm:"primaryKey;autoIncrement;comment:主键" json:"id"`
-	UserID       int64  `gorm:"not null;index;comment:用户 ID" json:"userId"`
-	AssetType    int8   `gorm:"not null;index;comment:资产类型：1 积分 2 余额" json:"assetType"`
+	UserID       int64  `gorm:"not null;index:idx_ten_user_asset_logs_user_type,priority:1;comment:用户 ID" json:"userId"`
+	AssetType    int8   `gorm:"not null;index:idx_ten_user_asset_logs_user_type,priority:2;comment:资产类型：1 积分 2 余额" json:"assetType"`
 	ChangeAmount int64  `gorm:"not null;comment:变动数量" json:"changeAmount"`
 	BeforeAmount int64  `gorm:"not null;comment:变动前数量" json:"beforeAmount"`
 	AfterAmount  int64  `gorm:"not null;comment:变动后数量" json:"afterAmount"`

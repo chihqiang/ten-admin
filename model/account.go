@@ -15,7 +15,7 @@ type Account struct {
 	Email    string `gorm:"size:128;index;comment:邮箱" json:"email"`
 	Phone    string `gorm:"size:32;index;comment:手机号" json:"phone"`
 	Avatar   string `gorm:"size:255;comment:头像地址" json:"avatar"`
-	Status   int8   `gorm:"not null;comment:状态：0 禁用 1 启用" json:"status"`
+	Status   int8   `gorm:"not null;index:idx_ten_accounts_status;comment:状态：0 禁用 1 启用" json:"status"`
 	// MustChangePassword 为真时，客户端只能访问个人中心，必须先修改密码。
 	MustChangePassword bool `gorm:"not null;default:false;comment:是否强制修改密码" json:"mustChangePassword"`
 	// PasswordChangedAt 为 nil 表示未记录修改时间，启用密码过期时会强制改密。

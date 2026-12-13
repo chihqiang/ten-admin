@@ -337,6 +337,13 @@ func (l *OAuthLogic) exchangeCode(ctx context.Context, client *model.OAuthClient
 			return nil, ErrPKCERequired
 		}
 	}
+	active, err := l.subjectActive(ctx, code.SubjectType, code.SubjectID)
+	if err != nil {
+		return nil, err
+	}
+	if !active {
+		return nil, oauth.ErrCodeInvalid
+	}
 	if err := l.codes.MarkAuthorizationCodeUsed(ctx, code.ID, l.now()); err != nil {
 		return nil, oauth.ErrCodeInvalid
 	}
@@ -358,6 +365,15 @@ func (l *OAuthLogic) refresh(ctx context.Context, client *model.OAuthClient, req
 		return nil, oauth.ErrTokenInvalid
 	}
 	if old.ClientID != client.ClientID {
+		return nil, oauth.ErrTokenInvalid
+	}
+	active, err := l.subjectActive(ctx, old.SubjectType, old.SubjectID)
+	if err != nil {
+		return nil, err
+	}
+	if !active {
+		// 主体已被禁用或删除：吊销整条刷新链，禁止继续续期。
+		_ = l.tokens.RevokeFamily(ctx, old.FamilyID, l.now())
 		return nil, oauth.ErrTokenInvalid
 	}
 	scopes := make([]string, 0, len(old.Scopes))
@@ -471,6 +487,13 @@ func (l *OAuthLogic) Introspect(ctx context.Context, rawToken, clientID, clientS
 	hash := sha256.Sum256([]byte(rawToken))
 	sum := hex.EncodeToString(hash[:])
 	if token, err := l.tokens.FindAccessToken(ctx, sum, l.now()); err == nil && token.ClientID == client.ClientID {
+		active, statusErr := l.subjectActive(ctx, token.SubjectType, token.SubjectID)
+		if statusErr != nil {
+			return nil, statusErr
+		}
+		if !active {
+			return &IntrospectResult{Active: false}, nil
+		}
 		scopes := make([]string, 0, len(token.Scopes))
 		for _, item := range token.Scopes {
 			scopes = append(scopes, item.Scope)
@@ -482,6 +505,13 @@ func (l *OAuthLogic) Introspect(ctx context.Context, rawToken, clientID, clientS
 		}, nil
 	}
 	if token, err := l.tokens.FindRefreshToken(ctx, sum, l.now()); err == nil && token.ClientID == client.ClientID {
+		active, statusErr := l.subjectActive(ctx, token.SubjectType, token.SubjectID)
+		if statusErr != nil {
+			return nil, statusErr
+		}
+		if !active {
+			return &IntrospectResult{Active: false}, nil
+		}
 		scopes := make([]string, 0, len(token.Scopes))
 		for _, item := range token.Scopes {
 			scopes = append(scopes, item.Scope)
@@ -499,6 +529,13 @@ func (l *OAuthLogic) Introspect(ctx context.Context, rawToken, clientID, clientS
 func (l *OAuthLogic) idToken(ctx context.Context, clientID, subjectType string, subjectID int64, scopes []string, nonce, sessionID string, authTime int64) (string, error) {
 	if !slices.Contains(scopes, "openid") {
 		return "", nil
+	}
+	active, err := l.subjectActive(ctx, subjectType, subjectID)
+	if err != nil {
+		return "", err
+	}
+	if !active {
+		return "", oauth.ErrTokenInvalid
 	}
 	if l.signer == nil {
 		return "", ErrOIDCUnavailable
@@ -567,6 +604,13 @@ func (l *OAuthLogic) UserInfo(ctx context.Context, rawToken string) (*UserInfo, 
 	if err != nil {
 		return nil, oauth.ErrTokenInvalid
 	}
+	active, err := l.subjectActive(ctx, token.SubjectType, token.SubjectID)
+	if err != nil {
+		return nil, err
+	}
+	if !active {
+		return nil, oauth.ErrTokenInvalid
+	}
 	info := &UserInfo{Subject: token.SubjectType + ":" + fmt.Sprint(token.SubjectID)}
 	scopeValues := make([]string, 0, len(token.Scopes))
 	for _, item := range token.Scopes {
@@ -629,4 +673,30 @@ func (l *OAuthLogic) Revoke(ctx context.Context, rawToken, clientID, clientSecre
 		return l.tokens.RevokeRefreshToken(ctx, sum, now)
 	}
 	return nil
+}
+
+// RevokeSubjectTokens 撤销主体的全部 OAuth 访问令牌与刷新令牌（所有客户端）。
+// 供禁用账号、重置密码、删除账号等安全事件调用。
+func (l *OAuthLogic) RevokeSubjectTokens(ctx context.Context, subjectType string, subjectID int64) error {
+	return l.tokens.RevokeSubjectTokens(ctx, subjectType, subjectID, l.now())
+}
+
+// subjectActive 报告 OAuth 主体是否存在且处于启用状态。
+func (l *OAuthLogic) subjectActive(ctx context.Context, subjectType string, subjectID int64) (bool, error) {
+	var count int64
+	var err error
+	switch subjectType {
+	case model.OAuthSubjectAccount:
+		err = l.db.WithContext(ctx).Model(&model.Account{}).
+			Where("id = ? AND status = ?", subjectID, model.StatusEnabled).Count(&count).Error
+	case model.OAuthSubjectUser:
+		err = l.db.WithContext(ctx).Model(&model.User{}).
+			Where("id = ? AND status = ?", subjectID, model.StatusEnabled).Count(&count).Error
+	default:
+		return false, ErrInvalidSubject
+	}
+	if err != nil {
+		return false, fmt.Errorf("oauth: 查询主体状态失败: %w", err)
+	}
+	return count > 0, nil
 }

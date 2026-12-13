@@ -149,7 +149,10 @@ async function changePassword() {
   try {
     await authApi.changePassword(form.oldPassword, form.newPassword);
     passwordOpen.value = false;
+    // 后端改密会吊销全部会话，前端必须同步清理登录态并回到登录页。
+    auth.clear();
     toast.success("密码已更新", "请使用新密码登录");
+    await router.replace({ name: "login" });
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : "修改失败，请稍后重试";
   } finally {

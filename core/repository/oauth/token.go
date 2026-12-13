@@ -86,6 +86,24 @@ func (r *TokenRepository) RevokeSubjectClientTokens(ctx context.Context, subject
 	return nil
 }
 
+// RevokeSubjectTokens 撤销主体在所有客户端上的访问令牌与刷新令牌。
+// 用于禁用账号、重置密码、删除账号等安全事件。
+func (r *TokenRepository) RevokeSubjectTokens(ctx context.Context, subjectType string, subjectID int64, now time.Time) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.OAuthAccessToken{}).
+			Where("subject_type = ? AND subject_id = ? AND revoked_at IS NULL", subjectType, subjectID).
+			Update("revoked_at", now).Error; err != nil {
+			return fmt.Errorf("oauth: 撤销主体访问令牌失败: %w", err)
+		}
+		if err := tx.Model(&model.OAuthRefreshToken{}).
+			Where("subject_type = ? AND subject_id = ? AND revoked_at IS NULL", subjectType, subjectID).
+			Update("revoked_at", now).Error; err != nil {
+			return fmt.Errorf("oauth: 撤销主体刷新令牌失败: %w", err)
+		}
+		return nil
+	})
+}
+
 // CreateRefreshToken 创建刷新令牌及其 scope。
 func (r *TokenRepository) CreateRefreshToken(ctx context.Context, token *model.OAuthRefreshToken, scopes []string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

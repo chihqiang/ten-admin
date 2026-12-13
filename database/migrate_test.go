@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/database/migrations"
+	"chihqiang/ten-admin/model"
 )
 
 func newTestDB(t *testing.T) *gorm.DB {
@@ -93,4 +94,25 @@ func TestRollbackLastDropsSchema(t *testing.T) {
 	assert.True(t, database.Migrator().HasTable("ten_accounts"))
 	assert.True(t, database.Migrator().HasTable("ten_refresh_token_histories"))
 	assert.True(t, database.Migrator().HasTable("ten_account_identities"))
+}
+
+// TestMigrateCreatesPerformanceIndexes 验证初始迁移会创建高频查询索引。
+func TestMigrateCreatesPerformanceIndexes(t *testing.T) {
+	database := newTestDB(t)
+	indexes := []struct {
+		model any
+		name  string
+	}{
+		{&model.Account{}, "idx_ten_accounts_status"},
+		{&model.User{}, "idx_ten_users_status"},
+		{&model.User{}, "idx_ten_users_last_login_at"},
+		{&model.User{}, "idx_ten_users_created_at"},
+		{&model.LoginAttempt{}, "idx_ten_login_attempts_updated_at"},
+		{&model.TaskRun{}, "idx_ten_task_runs_task_started"},
+		{&model.Attachment{}, "idx_ten_attachments_path_driver"},
+		{&model.UserAssetLog{}, "idx_ten_user_asset_logs_user_type"},
+	}
+	for _, item := range indexes {
+		assert.True(t, database.Migrator().HasIndex(item.model, item.name), "缺少索引 %s", item.name)
+	}
 }

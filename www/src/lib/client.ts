@@ -56,14 +56,29 @@ export interface SecureRequestSettings extends ClientRequestSettings {
   method?: string;
 }
 
+/** 刷新令牌结果：成功、会话确认失效、暂时性失败。 */
+type RefreshResult = "ok" | "unauthorized" | "error";
+
 /** 用户端 HTTP 客户端。 */
 export class TenClient {
   readonly baseUrl =
     (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "/api/v1";
 
-  private refreshing: Promise<boolean> | null = null;
+  private refreshing: Promise<RefreshResult> | null = null;
+  private unauthorizedHandler: (() => void) | null = null;
   private publicKey: PublicKeyInfo | null = null;
   private loadingKey: Promise<PublicKeyInfo> | null = null;
+
+  /** 注册会话失效回调：由应用入口清理 Pinia 并跳转登录。 */
+  setUnauthorizedHandler(handler: () => void): void {
+    this.unauthorizedHandler = handler;
+  }
+
+  /** 会话已确认失效：清理本地存储并通知应用层。 */
+  private handleUnauthorized(): void {
+    authStorage.clear();
+    this.unauthorizedHandler?.();
+  }
 
   /** 发送 GET 请求。 */
   get<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -113,11 +128,13 @@ export class TenClient {
 
     const response = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
 
-    if (response.status === 401 && retry && !settings.skipAuthRefresh) {
-      if (await this.refreshSession()) {
+    if (response.status === 401 && !settings.skipAuthRefresh) {
+      const result = retry ? await this.refreshSession() : "unauthorized";
+      if (result === "ok") {
         return this.request<T>(path, init, settings, false);
       }
-      authStorage.clear();
+      // 只有确认会话失效才登出；网络/5xx 失败保留登录态，让调用方重试。
+      if (result === "unauthorized") this.handleUnauthorized();
     }
 
     let payload: Envelope<T> | null = null;
@@ -152,11 +169,13 @@ export class TenClient {
 
     const response = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
 
-    if (response.status === 401 && retry && !settings.skipAuthRefresh) {
-      if (await this.refreshSession()) {
+    if (response.status === 401 && !settings.skipAuthRefresh) {
+      const result = retry ? await this.refreshSession() : "unauthorized";
+      if (result === "ok") {
         return this.requestRaw<T>(path, init, settings, false);
       }
-      authStorage.clear();
+      // 只有确认会话失效才登出；网络/5xx 失败保留登录态，让调用方重试。
+      if (result === "unauthorized") this.handleUnauthorized();
     }
 
     let payload: unknown = null;
@@ -211,23 +230,25 @@ export class TenClient {
     this.publicKey = null;
   }
 
-  /** 使用刷新令牌续期。 */
-  private async refreshSession(): Promise<boolean> {
+  /** 使用刷新令牌续期。区分“会话失效”和“暂时性失败”，避免网络抖动误登出。 */
+  private async refreshSession(): Promise<RefreshResult> {
     const refreshToken = authStorage.refreshToken();
-    if (!refreshToken) return false;
+    if (!refreshToken) return "unauthorized";
     if (!this.refreshing) {
-      this.refreshing = (async () => {
+      this.refreshing = (async (): Promise<RefreshResult> => {
         const body = await this.encryptRequest({ refreshToken });
         const response = await fetch(`${this.baseUrl}/user/auth/refresh`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body,
         });
-        if (!response.ok) return false;
+        // 400/401 表示刷新令牌本身无效；其余非 2xx 视为暂时性故障。
+        if (response.status === 400 || response.status === 401) return "unauthorized";
+        if (!response.ok) return "error";
         const payload = (await response.json()) as Envelope<LoginResult>;
         authStorage.save(payload.data.token, payload.data.refreshToken, payload.data.user);
-        return true;
-      })().catch(() => false).finally(() => { this.refreshing = null; });
+        return "ok";
+      })().catch((): RefreshResult => "error").finally(() => { this.refreshing = null; });
     }
     return this.refreshing;
   }
