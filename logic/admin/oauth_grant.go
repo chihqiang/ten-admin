@@ -75,12 +75,29 @@ func NewOAuthGrantLogic(core *svc.ServiceContext) *OAuthGrantLogic {
 	return &OAuthGrantLogic{db: core.DB}
 }
 
+// withKeyword 让关键词同时匹配客户端 ID、客户端名称和授权主体名。
+// 主体名通过子查询匹配，避免与授权表联表后分页出现重复行。
+func (l *OAuthGrantLogic) withKeyword(db *gorm.DB, keyword string) *gorm.DB {
+	like := "%" + keyword + "%"
+	clients := l.db.Model(&model.OAuthClient{}).Select("client_id").
+		Where("name LIKE ?", like)
+	accounts := l.db.Model(&model.Account{}).Select("id").
+		Where("username LIKE ? OR nickname LIKE ?", like, like)
+	users := l.db.Model(&model.User{}).Select("id").
+		Where("username LIKE ? OR nickname LIKE ?", like, like)
+	return db.Where(
+		"client_id LIKE ? OR client_id IN (?) OR "+
+			"(subject_type = ? AND subject_id IN (?)) OR (subject_type = ? AND subject_id IN (?))",
+		like, clients, model.OAuthSubjectAccount, accounts, model.OAuthSubjectUser, users,
+	)
+}
+
 // ListConsents 分页查询用户授权。
 func (l *OAuthGrantLogic) ListConsents(ctx context.Context, page, size int, keyword string) (*httpx.PageResult[OAuthConsentView], error) {
 	page, size = httpx.NormalizePage(page, size, 20)
 	db := l.db.WithContext(ctx).Model(&model.OAuthConsent{})
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
-		db = db.Where("client_id LIKE ?", "%"+keyword+"%")
+		db = l.withKeyword(db, keyword)
 	}
 	var total int64
 	if err := db.Session(&gorm.Session{}).Count(&total).Error; err != nil {
@@ -143,7 +160,7 @@ func (l *OAuthGrantLogic) ListTokens(ctx context.Context, page, size int, keywor
 	page, size = httpx.NormalizePage(page, size, 20)
 	db := l.db.WithContext(ctx).Model(&model.OAuthAccessToken{})
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
-		db = db.Where("client_id LIKE ?", "%"+keyword+"%")
+		db = l.withKeyword(db, keyword)
 	}
 	var total int64
 	if err := db.Session(&gorm.Session{}).Count(&total).Error; err != nil {
@@ -212,7 +229,7 @@ func (l *OAuthGrantLogic) ListRefreshTokens(ctx context.Context, page, size int,
 	page, size = httpx.NormalizePage(page, size, 20)
 	db := l.db.WithContext(ctx).Model(&model.OAuthRefreshToken{})
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
-		db = db.Where("client_id LIKE ?", "%"+keyword+"%")
+		db = l.withKeyword(db, keyword)
 	}
 	var total int64
 	if err := db.Session(&gorm.Session{}).Count(&total).Error; err != nil {

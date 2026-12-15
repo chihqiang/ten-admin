@@ -181,16 +181,15 @@ payment:
 # 请求体加密。未配置 currentKid 时不启用。
 requestCrypt:
   # 当前优先使用的密钥版本。
-  currentKid: "dev"
+  currentKid: "docker"
   # RSA 私钥列表，使用 OpenSSL 生成 PKCS#8 PEM。
   # 开发环境示例：
   #   mkdir -p data/security
-  #   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
-  #     -out data/security/dev.pem
-  #   chmod 600 data/security/dev.pem
+  #   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out data/security/docker.pem
+  #   chmod 600 data/security/docker.pem
   keys:
-    - kid: "dev"
-      privateKeyFile: "./data/security/dev.pem"
+    - kid: "docker"
+      privateKeyFile: "./data/security/docker.pem"
   # 客户端时间戳允许的最大偏差。
   clockSkew: 1m
   # nonce 防重放缓存时长，应不小于 clockSkew。

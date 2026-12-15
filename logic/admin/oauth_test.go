@@ -61,10 +61,24 @@ func TestOAuthGrantListBatchesNamesAndScopes(t *testing.T) {
 		ExpiresAt: time.Now().Add(time.Hour),
 	}, []string{"profile", "email"}))
 
+	require.NoError(t, database.Create(&model.OAuthClient{
+		ClientID: "demo", Name: "Demo Client", SubjectTypes: "account", Status: model.StatusEnabled,
+	}).Error)
+
 	logic := NewOAuthGrantLogic(&svc.ServiceContext{DB: database})
 	page, err := logic.ListTokens(ctx, 1, 20, "")
 	require.NoError(t, err)
 	require.Len(t, page.List, 1)
 	assert.Equal(t, account.Nickname, page.List[0].SubjectName)
 	assert.Equal(t, "email profile", page.List[0].Scopes)
+
+	// 关键词同时匹配客户端 ID、客户端名称和授权主体名。
+	for _, keyword := range []string{"demo", "Demo Client", account.Username} {
+		page, err = logic.ListTokens(ctx, 1, 20, keyword)
+		require.NoError(t, err, keyword)
+		require.Len(t, page.List, 1, keyword)
+	}
+	page, err = logic.ListTokens(ctx, 1, 20, "no-such-keyword")
+	require.NoError(t, err)
+	assert.Empty(t, page.List)
 }

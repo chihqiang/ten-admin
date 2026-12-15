@@ -119,6 +119,12 @@ export interface RouteMeta {
  * 权限码与接口守卫使用的 system:<资源>:<动作> 保持一致。
  */
 export const ROUTE_META = {
+  // 首页只做跳转，所有登录用户可访问。
+  [ROUTES.home]: {
+    title: "首页",
+    permissions: [],
+    icon: LayoutDashboard,
+  },
   [ROUTES.dashboard]: {
     title: "仪表盘",
     permissions: [PERMISSIONS.dashboardView],

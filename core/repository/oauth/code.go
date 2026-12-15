@@ -59,34 +59,6 @@ func (r *AuthorizationCodeRepository) ConsumeAuthorizationCode(ctx context.Conte
 	return &code, nil
 }
 
-// GetAuthorizationCode 查询未使用且未过期的授权码，不消费。
-func (r *AuthorizationCodeRepository) GetAuthorizationCode(ctx context.Context, codeHash string, now time.Time) (*model.OAuthAuthorizationCode, error) {
-	var code model.OAuthAuthorizationCode
-	if err := r.db.WithContext(ctx).Where("code_hash = ?", codeHash).First(&code).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrCodeInvalid
-		}
-		return nil, fmt.Errorf("oauth: 查询授权码失败: %w", err)
-	}
-	if code.UsedAt != nil || code.ExpiresAt.Before(now) {
-		return nil, ErrCodeInvalid
-	}
-	return &code, nil
-}
-
-// MarkAuthorizationCodeUsed 原子标记授权码已使用。
-func (r *AuthorizationCodeRepository) MarkAuthorizationCodeUsed(ctx context.Context, id int64, now time.Time) error {
-	result := r.db.WithContext(ctx).Model(&model.OAuthAuthorizationCode{}).
-		Where("id = ? AND used_at IS NULL", id).Update("used_at", now)
-	if result.Error != nil {
-		return fmt.Errorf("oauth: 消费授权码失败: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return ErrCodeInvalid
-	}
-	return nil
-}
-
 // DeleteExpiredAuthorizationCodes 清理过期授权码。
 func (r *AuthorizationCodeRepository) DeleteExpiredAuthorizationCodes(ctx context.Context, before time.Time) (int64, error) {
 	result := r.db.WithContext(ctx).Where("expires_at < ?", before).Delete(&model.OAuthAuthorizationCode{})

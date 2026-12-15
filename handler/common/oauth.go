@@ -164,9 +164,6 @@ func (h *OAuthHandler) UserInfo(w http.ResponseWriter, r *http.Request) {
 		"sub": info.Subject, "username": info.Username, "nickname": info.Nickname,
 		"email": info.Email, "phone": info.Phone,
 	}
-	if info.EmailGranted {
-		payload["email_verified"] = info.EmailVerified
-	}
 	h.writeJSON(w, http.StatusOK, payload)
 }
 
@@ -218,7 +215,6 @@ func (h *OAuthHandler) Discovery(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.signer != nil {
 		metadata["subject_types_supported"] = []string{"public"}
-		metadata["claims_supported"] = append(claims, "email_verified")
 		metadata["id_token_signing_alg_values_supported"] = []string{"RS256"}
 		metadata["end_session_endpoint"] = base + "/admin/oauth/logout"
 	}

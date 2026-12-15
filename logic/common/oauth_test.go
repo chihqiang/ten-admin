@@ -3,6 +3,7 @@ package common
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/url"
@@ -39,12 +40,18 @@ func TestAuthorizeAccount(t *testing.T) {
 		[]string{"account:profile", "account:email"},
 	))
 
+	account := model.Account{Username: "oauth-subject", Password: "x", Status: model.StatusEnabled}
+	require.NoError(t, db.Create(&account).Error)
+
 	logic := NewOAuthLogic(&svc.ServiceContext{DB: db})
+	verifier := "correct-verifier"
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 	request := AuthorizeRequest{
 		ClientID: "admin-client", RedirectURI: "https://admin.example.com/callback",
 		ResponseType: "code", Scope: "account:profile account:email",
-		State: "state-1", CodeChallenge: "challenge", CodeChallengeMethod: "S256",
-		SubjectType: model.OAuthSubjectAccount, SubjectID: 1,
+		State: "state-1", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		SubjectType: model.OAuthSubjectAccount, SubjectID: account.ID,
 	}
 
 	result, err := logic.Authorize(context.Background(), request)
@@ -74,12 +81,80 @@ func TestAuthorizeAccount(t *testing.T) {
 	})
 	require.ErrorIs(t, err, ErrPKCERequired)
 
-	sum := sha256.Sum256([]byte(rawCode))
-	code, err := oauth.NewAuthorizationCodeRepository(db).ConsumeAuthorizationCode(
-		context.Background(), hex.EncodeToString(sum[:]), time.Now())
+	// 修正 PKCE 后可以正常换取令牌；授权码与令牌在同一事务中完成。
+	tokens, err := logic.Exchange(context.Background(), TokenRequest{
+		GrantType: "authorization_code", ClientID: "admin-client", Code: rawCode,
+		RedirectURI: "https://admin.example.com/callback", CodeVerifier: verifier,
+	})
 	require.NoError(t, err)
-	assert.Equal(t, model.OAuthSubjectAccount, code.SubjectType)
-	assert.EqualValues(t, 1, code.SubjectID)
+	assert.NotEmpty(t, tokens.AccessToken)
+	require.NotEmpty(t, tokens.RefreshToken)
+
+	// 授权码已被消费，重复使用返回 invalid_grant。
+	_, err = logic.Exchange(context.Background(), TokenRequest{
+		GrantType: "authorization_code", ClientID: "admin-client", Code: rawCode,
+		RedirectURI: "https://admin.example.com/callback", CodeVerifier: verifier,
+	})
+	require.ErrorIs(t, err, oauth.ErrCodeInvalid)
+
+	sum = sha256.Sum256([]byte(rawCode))
+	var stored model.OAuthAuthorizationCode
+	require.NoError(t, db.Where("code_hash = ?", hex.EncodeToString(sum[:])).First(&stored).Error)
+	assert.NotNil(t, stored.UsedAt)
+	assert.Equal(t, model.OAuthSubjectAccount, stored.SubjectType)
+	assert.Equal(t, account.ID, stored.SubjectID)
+}
+
+// TestAuthorizePrunesRemovedConsentScopes 验证客户端缩权后授权记录不再保留已移除的 scope。
+func TestAuthorizePrunesRemovedConsentScopes(t *testing.T) {
+	db, err := orm.New(orm.Config{Driver: orm.DriverSQLite, Database: fmt.Sprintf("file:logic_oauth_consent_%d?mode=memory&cache=shared", time.Now().UnixNano())})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = orm.Close(db) })
+	require.NoError(t, database.Migrate(db))
+
+	ctx := context.Background()
+	client := &model.OAuthClient{
+		ClientID: "consent-client", Name: "Consent Client", SubjectTypes: "account",
+		PKCERequired: true, Status: model.StatusEnabled,
+	}
+	repository := oauth.NewClientRepository(db)
+	redirects := []string{"https://admin.example.com/callback"}
+	grants := []string{"authorization_code"}
+	require.NoError(t, repository.CreateClient(ctx, client, redirects, grants,
+		[]string{"account:profile", "account:email"}))
+
+	logic := NewOAuthLogic(&svc.ServiceContext{DB: db})
+	request := AuthorizeRequest{
+		ClientID: "consent-client", RedirectURI: redirects[0], ResponseType: "code",
+		Scope: "account:profile account:email", SubjectType: model.OAuthSubjectAccount, SubjectID: 1,
+		CodeChallenge: "challenge", CodeChallengeMethod: "S256",
+	}
+	first, err := logic.Authorize(ctx, request)
+	require.ErrorIs(t, err, ErrConsentRequired)
+	request.Consented = true
+	request.ConsentToken = first.ConsentToken
+	_, err = logic.Authorize(ctx, request)
+	require.NoError(t, err)
+
+	consents := oauth.NewConsentRepository(db)
+	consent, err := consents.GetConsent(ctx, model.OAuthSubjectAccount, 1, "consent-client")
+	require.NoError(t, err)
+	assert.Equal(t, "account:profile account:email", consent.Scope)
+
+	// 客户端移除 account:email 后，已有授权在下次确认时被裁剪。
+	require.NoError(t, db.Where("client_id = ? AND scope = ?", client.ClientID, "account:email").
+		Delete(&model.OAuthClientScope{}).Error)
+	request = AuthorizeRequest{
+		ClientID: "consent-client", RedirectURI: redirects[0], ResponseType: "code",
+		Scope: "account:profile", SubjectType: model.OAuthSubjectAccount, SubjectID: 1,
+		CodeChallenge: "challenge", CodeChallengeMethod: "S256",
+	}
+	_, err = logic.Authorize(ctx, request)
+	require.NoError(t, err)
+
+	consent, err = consents.GetConsent(ctx, model.OAuthSubjectAccount, 1, "consent-client")
+	require.NoError(t, err)
+	assert.Equal(t, "account:profile", consent.Scope)
 }
 
 // seedRefreshClient 创建启用的账号与 public OAuth 客户端，用于刷新令牌用例。

@@ -201,7 +201,10 @@ func (l *OAuthLogic) Authorize(ctx context.Context, req AuthorizeRequest) (*Auth
 	}
 	consentScopes := scopes
 	if existingConsent != nil {
-		consentScopes = l.mergeScopes(existingConsent.Scope, scopes)
+		// 客户端可能已缩权：先把已有授权裁剪到当前允许范围，再合并本次 scope，
+		// 避免已移除的 scope 永久留在授权记录里。
+		previous := l.filterAllowedScopes(l.normalizeScopes(existingConsent.Scope), allowed)
+		consentScopes = l.mergeScopes(l.joinScopes(previous), scopes)
 	}
 	if err := l.consents.UpsertConsent(ctx, &model.OAuthConsent{
 		SubjectType: req.SubjectType, SubjectID: req.SubjectID, ClientID: req.ClientID,
@@ -428,35 +431,57 @@ func (l *OAuthLogic) exchangeCode(ctx context.Context, client *model.OAuthClient
 		return nil, ErrInvalidGrantType
 	}
 	codeHash := sha256.Sum256([]byte(req.Code))
-	code, err := l.codes.GetAuthorizationCode(ctx, hex.EncodeToString(codeHash[:]), l.now())
-	if err != nil {
-		return nil, oauth.ErrCodeInvalid
-	}
-	if code.ClientID != client.ClientID || code.RedirectURI != req.RedirectURI {
-		return nil, oauth.ErrCodeInvalid
-	}
-	if code.CodeChallenge != "" {
-		if code.CodeChallengeMethod != "S256" || req.CodeVerifier == "" {
-			return nil, ErrPKCERequired
+	codeSum := hex.EncodeToString(codeHash[:])
+	now := l.now()
+	var result *TokenResult
+	// 授权码消费与令牌签发放在同一事务：消费成功后令牌必须落库，任一步失败
+	// 整体回滚，用户无需重新授权。
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		code, err := oauth.NewAuthorizationCodeRepository(tx).
+			ConsumeAuthorizationCode(ctx, codeSum, now)
+		if err != nil {
+			if errors.Is(err, oauth.ErrCodeInvalid) {
+				return oauth.ErrCodeInvalid
+			}
+			return err
 		}
-		sum := sha256.Sum256([]byte(req.CodeVerifier))
-		actual := base64.RawURLEncoding.EncodeToString(sum[:])
-		if subtle.ConstantTimeCompare([]byte(actual), []byte(code.CodeChallenge)) != 1 {
-			return nil, ErrPKCERequired
+		if code.ClientID != client.ClientID || code.RedirectURI != req.RedirectURI {
+			return oauth.ErrCodeInvalid
 		}
-	}
-	active, err := l.subjectActive(ctx, code.SubjectType, code.SubjectID)
+		if code.CodeChallenge != "" {
+			if code.CodeChallengeMethod != "S256" || req.CodeVerifier == "" {
+				return ErrPKCERequired
+			}
+			sum := sha256.Sum256([]byte(req.CodeVerifier))
+			actual := base64.RawURLEncoding.EncodeToString(sum[:])
+			if subtle.ConstantTimeCompare([]byte(actual), []byte(code.CodeChallenge)) != 1 {
+				return ErrPKCERequired
+			}
+		}
+		active, err := l.subjectActive(ctx, code.SubjectType, code.SubjectID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return oauth.ErrCodeInvalid
+		}
+		scopes := l.normalizeScopes(code.Scope)
+		idToken, err := l.idToken(ctx, client.ClientID, code.SubjectType, code.SubjectID, scopes,
+			code.Nonce, code.SessionID, code.CreatedAt.Unix())
+		if err != nil {
+			return err
+		}
+		result, err = l.issueTokens(ctx, tx, client.ClientID, code.SubjectType, code.SubjectID, scopes)
+		if err != nil {
+			return err
+		}
+		result.IDToken = idToken
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if !active {
-		return nil, oauth.ErrCodeInvalid
-	}
-	if err := l.codes.MarkAuthorizationCodeUsed(ctx, code.ID, l.now()); err != nil {
-		return nil, oauth.ErrCodeInvalid
-	}
-	scopes := l.normalizeScopes(code.Scope)
-	return l.issue(ctx, client, code.SubjectType, code.SubjectID, scopes, code.Nonce, code.SessionID, code.CreatedAt.Unix())
+	return result, nil
 }
 
 func (l *OAuthLogic) refresh(ctx context.Context, client *model.OAuthClient, req TokenRequest) (*TokenResult, error) {
@@ -553,41 +578,29 @@ func (l *OAuthLogic) refresh(ctx context.Context, client *model.OAuthClient, req
 	return result, nil
 }
 
-func (l *OAuthLogic) issue(ctx context.Context, client *model.OAuthClient, subjectType string, subjectID int64, scopes []string, nonce, sessionID string, authTime int64) (*TokenResult, error) {
+// issueTokens 在给定事务中写入刷新令牌与访问令牌，返回含明文令牌的结果。
+// 调用方负责在同一事务中完成 id_token 等前置校验。
+func (l *OAuthLogic) issueTokens(ctx context.Context, tx *gorm.DB, clientID, subjectType string, subjectID int64, scopes []string) (*TokenResult, error) {
 	refreshRaw, refreshHash, err := l.newToken()
-	if err != nil {
-		return nil, err
-	}
-	// 先完成 id_token，再进入事务；避免 token 已提交后 id_token 失败留下半成品。
-	idToken, err := l.idToken(ctx, client.ClientID, subjectType, subjectID, scopes, nonce, sessionID, authTime)
 	if err != nil {
 		return nil, err
 	}
 	now := l.now()
 	familyExpires := now.Add(oauthRefreshTTL)
 	refresh := &model.OAuthRefreshToken{
-		TokenHash: refreshHash, ClientID: client.ClientID, SubjectType: subjectType,
+		TokenHash: refreshHash, ClientID: clientID, SubjectType: subjectType,
 		SubjectID: subjectID, FamilyID: refreshHash,
 		FamilyExpiresAt: familyExpires, ExpiresAt: familyExpires,
 	}
-	var result *TokenResult
-	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		tokens := oauth.NewTokenRepository(tx)
-		if err := tokens.CreateRefreshToken(ctx, refresh, scopes); err != nil {
-			return err
-		}
-		res, err := l.issueAccess(ctx, tokens, client.ClientID, subjectType, subjectID, scopes)
-		if err != nil {
-			return err
-		}
-		result = res
-		return nil
-	})
+	tokens := oauth.NewTokenRepository(tx)
+	if err := tokens.CreateRefreshToken(ctx, refresh, scopes); err != nil {
+		return nil, err
+	}
+	result, err := l.issueAccess(ctx, tokens, clientID, subjectType, subjectID, scopes)
 	if err != nil {
 		return nil, err
 	}
 	result.RefreshToken = refreshRaw
-	result.IDToken = idToken
 	return result, nil
 }
 
@@ -744,7 +757,6 @@ func (l *OAuthLogic) idToken(ctx context.Context, clientID, subjectType string, 
 			claims[claim.Claim] = nickname
 		case permission.OAuthClaimSourceEmail:
 			claims[claim.Claim] = email
-			claims["email_verified"] = false
 		case permission.OAuthClaimSourcePhone:
 			claims[claim.Claim] = phone
 		}
@@ -754,13 +766,11 @@ func (l *OAuthLogic) idToken(ctx context.Context, clientID, subjectType string, 
 
 // UserInfo 是 OAuth2 userinfo 返回。
 type UserInfo struct {
-	Subject       string
-	Username      string
-	Nickname      string
-	Email         string
-	Phone         string
-	EmailGranted  bool
-	EmailVerified bool
+	Subject  string
+	Username string
+	Nickname string
+	Email    string
+	Phone    string
 }
 
 // UserInfo 根据访问令牌返回主体信息。
@@ -807,7 +817,6 @@ func (l *OAuthLogic) UserInfo(ctx context.Context, rawToken string) (*UserInfo, 
 			info.Nickname = nickname
 		case "email":
 			info.Email = email
-			info.EmailGranted = true
 		case "phone_number":
 			info.Phone = phone
 		}

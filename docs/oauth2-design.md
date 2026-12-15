@@ -208,7 +208,6 @@ auth_time
 name
 preferred_username
 email
-email_verified
 phone_number
 ```
 
@@ -237,7 +236,6 @@ Authorization: Bearer <access_token>
   "username": "admin",
   "nickname": "管理员",
   "email": "admin@example.com",
-  "email_verified": false,
   "phone": ""
 }
 ```
