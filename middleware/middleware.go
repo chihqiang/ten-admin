@@ -4,13 +4,14 @@ import (
 	"github.com/chihqiang/ten-go/rest/chain"
 
 	"chihqiang/ten-admin/core/crypt"
+	"chihqiang/ten-admin/core/repository/authz"
 	"chihqiang/ten-admin/svc"
 )
 
 // AccountMiddlewares 返回后台账号完整中间件链。
 func AccountMiddlewares(core *svc.ServiceContext) []chain.Middleware {
 	return []chain.Middleware{
-		NewAuthMiddleware(core).Handle,
+		NewAuthMiddleware(core, authz.SubjectTypeAccount).Handle,
 		NewAccountSessionMiddleware(core.AccountSession).Handle,
 		NewPasswordMiddleware(core).Handle,
 		NewAuthorizationMiddleware(core).Handle,
@@ -31,7 +32,7 @@ func AccountAuthenticatedMiddlewares(core *svc.ServiceContext) []chain.Middlewar
 // AccountProfileMiddlewares 返回个人中心中间件链，不强制修改密码。
 func AccountProfileMiddlewares(core *svc.ServiceContext) []chain.Middleware {
 	return []chain.Middleware{
-		NewAuthMiddleware(core).Handle,
+		NewAuthMiddleware(core, authz.SubjectTypeAccount).Handle,
 		NewAccountSessionMiddleware(core.AccountSession).Handle,
 		NewAuditMiddleware(core).Handle,
 	}
@@ -40,7 +41,7 @@ func AccountProfileMiddlewares(core *svc.ServiceContext) []chain.Middleware {
 // AccountSessionMiddlewares 返回后台账号认证和会话中间件链。
 func AccountSessionMiddlewares(core *svc.ServiceContext) []chain.Middleware {
 	return []chain.Middleware{
-		NewAuthMiddleware(core).Handle,
+		NewAuthMiddleware(core, authz.SubjectTypeAccount).Handle,
 		NewAccountSessionMiddleware(core.AccountSession).Handle,
 		NewAuthorizationMiddleware(core).Handle,
 	}
@@ -49,7 +50,7 @@ func AccountSessionMiddlewares(core *svc.ServiceContext) []chain.Middleware {
 // UserMiddlewares 返回 C 端用户完整中间件链。
 func UserMiddlewares(core *svc.ServiceContext) []chain.Middleware {
 	return []chain.Middleware{
-		NewAuthMiddleware(core).Handle,
+		NewAuthMiddleware(core, authz.SubjectTypeUser).Handle,
 		NewUserSessionMiddleware(core.UserSession).Handle,
 		NewUserActiveMiddleware(core).Handle,
 	}
@@ -65,7 +66,7 @@ func UserAuthenticatedMiddlewares(core *svc.ServiceContext) []chain.Middleware {
 
 // PrincipalMiddlewares 返回认证和 Principal 中间件链。
 func PrincipalMiddlewares(core *svc.ServiceContext) []chain.Middleware {
-	return []chain.Middleware{NewAuthMiddleware(core).Handle, NewPrincipalMiddleware(core).Handle}
+	return []chain.Middleware{NewAuthMiddleware(core, "").Handle, NewPrincipalMiddleware(core).Handle}
 }
 
 // Permission 返回权限码中间件。

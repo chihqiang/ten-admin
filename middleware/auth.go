@@ -8,6 +8,7 @@ import (
 	resthandler "github.com/chihqiang/ten-go/rest/handler"
 	"github.com/chihqiang/ten-go/rest/token"
 
+	"chihqiang/ten-admin/core/repository/authz"
 	"chihqiang/ten-admin/svc"
 )
 
@@ -17,15 +18,19 @@ type AuthMiddleware struct {
 	prevSecret string
 	parser     *token.Parser
 	issuer     string
+	// audience 是期望的令牌主体：account / user；为空表示两者皆可。
+	audience string
 }
 
-// NewAuthMiddleware 创建 JWT 认证中间件。
-func NewAuthMiddleware(core *svc.ServiceContext) *AuthMiddleware {
+// NewAuthMiddleware 创建 JWT 认证中间件。audience 为空时接受后台或 C 端令牌，
+// 用于 /oauth、附件等公共认证接口；后台和 C 端路由应传入明确的主体类型。
+func NewAuthMiddleware(core *svc.ServiceContext, audience string) *AuthMiddleware {
 	return &AuthMiddleware{
 		secret:     core.Config.JWT.Secret,
 		prevSecret: core.Config.JWT.PrevSecret,
 		parser:     core.TokenParser,
 		issuer:     core.Config.JWT.Issuer,
+		audience:   audience,
 	}
 }
 
@@ -60,20 +65,40 @@ func (m *AuthMiddleware) verifyClaims(r *http.Request) error {
 	if issuer, _ := claims["iss"].(string); issuer != m.issuer {
 		return rest.ErrUnauthorized
 	}
-	if aud, ok := claims["aud"]; ok && !validAudience(aud) {
+	audience, ok := claims["aud"]
+	if !ok || !m.matchesAudience(audience) {
+		return rest.ErrUnauthorized
+	}
+	// typ 必须与 aud 一致，避免把 C 端令牌当成后台令牌或反过来使用。
+	if subjectType, _ := claims["typ"].(string); subjectType != "" && !m.matchesValue(audience, subjectType) {
 		return rest.ErrUnauthorized
 	}
 	return nil
 }
 
-// validAudience 校验 aud 是否为当前两种令牌主体之一。
-func validAudience(value any) bool {
+// matchesAudience 判断 aud 是否满足当前中间件期望的主体。
+func (m *AuthMiddleware) matchesAudience(value any) bool {
+	if m.audience == "" {
+		return m.matchesValue(value, authz.SubjectTypeAccount) ||
+			m.matchesValue(value, authz.SubjectTypeUser)
+	}
+	return m.matchesValue(value, m.audience)
+}
+
+// matchesValue 兼容 aud 为字符串或数组两种 JWT 表示。
+func (m *AuthMiddleware) matchesValue(value any, expected string) bool {
 	switch typed := value.(type) {
 	case string:
-		return typed == "account" || typed == "user"
+		return typed == expected
 	case []any:
 		for _, item := range typed {
-			if audience, ok := item.(string); ok && (audience == "account" || audience == "user") {
+			if audience, ok := item.(string); ok && audience == expected {
+				return true
+			}
+		}
+	case []string:
+		for _, audience := range typed {
+			if audience == expected {
 				return true
 			}
 		}

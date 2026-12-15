@@ -262,9 +262,9 @@ func (l *UserAuthLogic) signAccessToken(user *model.User, sid string, now time.T
 	signed, err := l.parser.Generate(jwtlib.MapClaims{
 		authz.ClaimsUID:         user.ID,
 		authz.ClaimsUsername:    user.Username,
-		authz.ClaimsSubjectType: "user",
+		authz.ClaimsSubjectType: authz.SubjectTypeUser,
 		session.ClaimSID:        sid,
-		"aud":                   "user",
+		"aud":                   authz.SubjectTypeUser,
 		"sub":                   user.Username,
 		"iss":                   l.jwt.Issuer,
 		"iat":                   now.Unix(),

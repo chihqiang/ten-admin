@@ -6,6 +6,12 @@ import (
 	"github.com/chihqiang/ten-go/rest/token"
 )
 
+// 令牌主体类型，同时作为 access token 的 aud 取值。
+const (
+	SubjectTypeAccount = "account"
+	SubjectTypeUser    = "user"
+)
+
 // JWT 自定义声明名。
 const (
 	ClaimsUID                = "uid"
@@ -57,7 +63,7 @@ func PasswordExpiresAt(ctx context.Context) (int64, bool) {
 // IsUser 判断当前访问令牌是否属于 C 端用户。
 func IsUser(ctx context.Context) bool {
 	if subjectType, ok := token.Claim(ctx, ClaimsSubjectType); ok {
-		return subjectType == "user"
+		return subjectType == SubjectTypeUser
 	}
 	// 未带 typ 的令牌按后台账号令牌处理：后台令牌始终带 roles claim。
 	_, hasRoles := token.Claim(ctx, ClaimsRoles)

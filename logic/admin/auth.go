@@ -346,11 +346,12 @@ func (l *AuthLogic) signAccessToken(account *model.Account, sid string, now time
 	signed, err := l.parser.Generate(jwtlib.MapClaims{
 		authz.ClaimsUID:                account.ID,
 		authz.ClaimsUsername:           account.Username,
-		authz.ClaimsSubjectType:        "account",
+		authz.ClaimsSubjectType:        authz.SubjectTypeAccount,
 		authz.ClaimsRoles:              roles,
 		authz.ClaimsMustChangePassword: account.MustChangePassword,
 		authz.ClaimsPasswordExpiresAt:  passwordExpiresAt,
 		session.ClaimSID:               sid,
+		"aud":                          authz.SubjectTypeAccount,
 		"sub":                          account.Username,
 		"iss":                          l.jwt.Issuer,
 		"iat":                          now.Unix(),
