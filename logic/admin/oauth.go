@@ -3,9 +3,7 @@ package admin
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/httpx"
+	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/core/oidc"
 	"chihqiang/ten-admin/core/permission"
 	oauthrepo "chihqiang/ten-admin/core/repository/oauth"
@@ -111,10 +110,13 @@ func (l *OAuthClientLogic) CreateOAuthClient(ctx context.Context, req *OAuthClie
 	if err != nil {
 		return nil, "", err
 	}
-	sum := sha256.Sum256([]byte(secret))
+	secretHash, err := kit.HashOAuthSecret(secret)
+	if err != nil {
+		return nil, "", err
+	}
 	client := &model.OAuthClient{
 		ClientID: strings.TrimSpace(req.ClientID), Name: strings.TrimSpace(req.Name),
-		SecretHash: hex.EncodeToString(sum[:]), SubjectTypes: strings.Join(req.SubjectTypes, " "),
+		SecretHash: secretHash, SubjectTypes: strings.Join(req.SubjectTypes, " "),
 		PKCERequired: req.PKCERequired, Status: req.Status,
 	}
 	if err := l.clients.CreateClient(ctx, client, req.RedirectURIs, req.GrantTypes, req.Scopes); err != nil {
@@ -189,8 +191,11 @@ func (l *OAuthClientLogic) RotateOAuthSecret(ctx context.Context, clientID strin
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256([]byte(secret))
-	client.SecretHash = hex.EncodeToString(sum[:])
+	secretHash, err := kit.HashOAuthSecret(secret)
+	if err != nil {
+		return "", err
+	}
+	client.SecretHash = secretHash
 	if err := l.clients.UpdateClientSecret(ctx, clientID, client.SecretHash); err != nil {
 		return "", err
 	}

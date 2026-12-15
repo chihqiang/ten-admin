@@ -53,8 +53,13 @@ func TestUserGroupAndUserCRUD(t *testing.T) {
 	require.NoError(t, users.ResetPassword(ctx, user.ID, "newpassword123"))
 	require.NoError(t, users.SetStatus(ctx, user.ID, 0))
 
-	// 删除用户后可以删除用户组。
+	// 删除用户后可以删除用户组，并且可以重新使用同一用户名。
 	require.NoError(t, users.Delete(ctx, user.ID))
+	recreated, err := users.Create(ctx, &CreateUserRequest{
+		Username: "user001", Password: "password123",
+	})
+	require.NoError(t, err, "软删除后应允许重新创建同名用户")
+	require.NoError(t, users.Delete(ctx, recreated.ID))
 	require.NoError(t, users.DeleteGroup(ctx, group.ID))
 }
 

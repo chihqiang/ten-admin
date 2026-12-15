@@ -161,7 +161,7 @@ func (s *PaymentLogic) ListRefunds(ctx context.Context, query AdminQuery) (*http
 func (s *PaymentLogic) IntentDetail(ctx context.Context, id int64) (*IntentDetail, error) {
 	var intent model.PaymentIntent
 	if err := s.db.WithContext(ctx).First(&intent, id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, commonlogic.ErrIntentNotFound
 		}
 		return nil, err
@@ -201,13 +201,13 @@ func (s *PaymentLogic) RecordRefund(ctx context.Context, req PaymentRefundReques
 		// 幂等：同一请求号直接返回已有退款记录。
 		if err := tx.Where("request_id = ?", req.RequestID).First(&refund).Error; err == nil {
 			return nil
-		} else if err != gorm.ErrRecordNotFound {
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 
 		var intent model.PaymentIntent
 		if err := tx.First(&intent, req.IntentID).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return commonlogic.ErrIntentNotFound
 			}
 			return err

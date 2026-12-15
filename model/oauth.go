@@ -13,7 +13,7 @@ type OAuthClient struct {
 	ID       int64  `gorm:"primaryKey;comment:主键" json:"id"`
 	ClientID string `gorm:"size:64;uniqueIndex;not null;comment:客户端 ID" json:"clientId"`
 	Name     string `gorm:"size:128;not null;comment:客户端名称" json:"name"`
-	// SecretHash 是 client_secret 的 SHA-256 摘要，公开客户端为空。
+	// SecretHash 是 client_secret 的 bcrypt 哈希，公开客户端为空。
 	SecretHash string `gorm:"size:64;comment:客户端密钥哈希" json:"-"`
 	// SubjectTypes 是允许的授权主体类型，空格分隔：user / account。
 	SubjectTypes string                   `gorm:"size:64;not null;default:user;comment:允许的主体类型" json:"subjectTypes"`

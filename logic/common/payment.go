@@ -19,6 +19,10 @@ var (
 	ErrInvalidAmount = rest.NewStatusError(http.StatusBadRequest, "支付金额不合法")
 	// ErrInvalidBiz 表示业务参数不合法。
 	ErrInvalidBiz = rest.NewStatusError(http.StatusBadRequest, "支付业务参数不合法")
+	// ErrIdempotencyConflict 表示幂等键已用于参数不同的支付请求。
+	ErrIdempotencyConflict = rest.NewStatusError(http.StatusConflict, "幂等键已用于其他支付请求")
+	// ErrIntentConflict 表示业务单已有金额或付款人不一致的支付意图。
+	ErrIntentConflict = rest.NewStatusError(http.StatusConflict, "业务单已有金额或付款人不一致的支付意图")
 )
 
 // 支付意图的付款人类型。

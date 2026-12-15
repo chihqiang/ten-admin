@@ -1,8 +1,11 @@
 package middleware
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -19,7 +22,8 @@ import (
 
 const auditErrorBodyLimit = 512
 
-// AuditMiddleware 记录写操作。
+// AuditMiddleware 记录写操作。中间件本身无状态，审计日志通过
+// ServiceContext.AuditWriter 统一异步写入，可在多条中间件链中重复创建。
 type AuditMiddleware struct {
 	core *svc.ServiceContext
 }
@@ -80,8 +84,6 @@ func (m *AuditMiddleware) record(r *http.Request, recorder *operationRecorder, s
 			target = "session"
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
-	defer cancel()
 	entry := model.OperationLog{
 		AccountID: uid, Username: kit.TruncateString(username, 64),
 		Action: kit.TruncateString(pattern, 128), TargetType: kit.TruncateString(target, 32),
@@ -93,6 +95,13 @@ func (m *AuditMiddleware) record(r *http.Request, recorder *operationRecorder, s
 		Status:    status, RequestBody: kit.TruncateString(requestBody, 2048),
 		Error: recorder.errorMessage(status), DurationMs: elapsed.Milliseconds(),
 	}
+	if m.core.AuditWriter != nil {
+		m.core.AuditWriter.Write(entry)
+		return
+	}
+	// 手工装配的 ServiceContext（如部分测试）可能没有异步写入器，回退到同步写入。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
 	if err := m.core.DB.WithContext(ctx).Create(&entry).Error; err != nil {
 		logger.WarnCtx(ctx, "audit: 写入操作日志失败", logger.Err(err))
 	}
@@ -126,6 +135,36 @@ func (w *operationRecorder) Write(p []byte) (int, error) {
 		_, _ = w.errBody.Write(p)
 	}
 	return w.ResponseWriter.Write(p)
+}
+
+// Flush 透传流式响应的 Flush 能力，避免 SSE 等接口被包装后失效。
+func (w *operationRecorder) Flush() {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// Hijack 透传连接劫持能力，供 WebSocket 等协议升级使用。
+func (w *operationRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	return hijacker.Hijack()
+}
+
+// ReadFrom 透传零拷贝发送能力，避免文件下载多一次中转。
+func (w *operationRecorder) ReadFrom(src io.Reader) (int64, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if readerFrom, ok := w.ResponseWriter.(io.ReaderFrom); ok {
+		return readerFrom.ReadFrom(src)
+	}
+	return io.Copy(w.ResponseWriter, src)
 }
 
 func (w *operationRecorder) Status() int {

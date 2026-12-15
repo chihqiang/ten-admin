@@ -166,7 +166,7 @@ func (r *AdminRoutes) registerSettings() {
 		rest.WithRouteMiddleware(middleware.Permission(sc.Core, permission.RegionCreate)))
 	// 地址管理下拉复用 C 端行政区划级联查询。
 	regions.AddRoute(rest.Route{Method: http.MethodGet, Path: "/children", Handler: sc.UserRegionHandler.Children},
-		rest.WithRouteMiddleware(middleware.Permission(sc.Core, permission.UserAddressManage)))
+		rest.WithRouteMiddleware(middleware.Permission(sc.Core, permission.RegionList)))
 	regions.AddRoute(rest.Route{Method: http.MethodGet, Path: "/{id}", Handler: sc.RegionHandler.Get},
 		rest.WithRouteMiddleware(middleware.Permission(sc.Core, permission.RegionList)))
 	regions.AddRoute(rest.Route{Method: http.MethodPut, Path: "/{id}", Handler: sc.RegionHandler.Update},

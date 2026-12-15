@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,8 @@ type Config struct {
 	RunRetention   time.Duration
 	MaxRunsPerTask int
 	Locker         Locker
+	// InstanceID 标识当前进程实例；为空时由 NewScheduler 生成默认值。
+	InstanceID string
 }
 
 var _ coreservice.Service = (*Scheduler)(nil)
@@ -38,6 +42,7 @@ type Scheduler struct {
 	locker         Locker
 	runRetention   time.Duration
 	maxRunsPerTask int
+	instanceID     string
 
 	// execCtx 在 Stop 时取消，让运行中的任务可以及时退出。
 	execCtx context.Context
@@ -51,6 +56,10 @@ type Scheduler struct {
 // NewScheduler 创建调度器；Start 之前也可以增删任务。
 func NewScheduler(database *gorm.DB, handlers *Handlers, cfg Config) *Scheduler {
 	execCtx, cancel := context.WithCancel(context.Background())
+	instanceID := strings.TrimSpace(cfg.InstanceID)
+	if instanceID == "" {
+		instanceID = defaultInstanceID()
+	}
 	return &Scheduler{
 		db:             database,
 		handlers:       handlers,
@@ -58,10 +67,21 @@ func NewScheduler(database *gorm.DB, handlers *Handlers, cfg Config) *Scheduler 
 		locker:         cfg.Locker,
 		runRetention:   cfg.RunRetention,
 		maxRunsPerTask: cfg.MaxRunsPerTask,
+		instanceID:     instanceID,
 		execCtx:        execCtx,
 		cancel:         cancel,
 		running:        make(map[int64]struct{}),
 	}
+}
+
+// defaultInstanceID 生成进程实例标识。单机多实例时应由调用方显式配置
+// Config.InstanceID（例如 host:port），避免启动时互相回收执行记录。
+func defaultInstanceID() string {
+	host, err := os.Hostname()
+	if err != nil || strings.TrimSpace(host) == "" {
+		return "unknown"
+	}
+	return host
 }
 
 // Start 启动 cron 并加载启用任务。
@@ -83,14 +103,25 @@ func (s *Scheduler) Stop() {
 
 // recoverInterruptedRuns 把进程重启前遗留的 running 记录标记为失败。
 func (s *Scheduler) recoverInterruptedRuns(ctx context.Context) {
+	failed := map[string]any{
+		"status":      "failed",
+		"message":     "进程重启，执行被中断",
+		"finished_at": time.Now(),
+	}
+	// 同一实例重启后，之前标记为该实例的 running 记录一定已中断，立即回收，
+	// 不依赖固定的回看窗口。
+	if s.instanceID != "" {
+		if err := s.db.WithContext(ctx).Model(&model.TaskRun{}).
+			Where("status = ? AND instance_id = ?", "running", s.instanceID).
+			Updates(failed).Error; err != nil {
+			logger.WarnCtx(ctx, "task: 恢复本实例中断执行记录失败", logger.Err(err))
+		}
+	}
+	// 兼容旧版本没有 instance_id 的记录，以及无法确认实例归属的历史数据。
 	cutoff := time.Now().Add(-5 * time.Minute)
 	if err := s.db.WithContext(ctx).Model(&model.TaskRun{}).
-		Where("status = ? AND started_at < ?", "running", cutoff).
-		Updates(map[string]any{
-			"status":      "failed",
-			"message":     "进程重启，执行被中断",
-			"finished_at": time.Now(),
-		}).Error; err != nil {
+		Where("status = ? AND (instance_id IS NULL OR instance_id = '') AND started_at < ?", "running", cutoff).
+		Updates(failed).Error; err != nil {
 		logger.WarnCtx(ctx, "task: 恢复中断执行记录失败", logger.Err(err))
 	}
 }
@@ -139,8 +170,12 @@ func (s *Scheduler) run(ctx context.Context, taskID int64, trigger string, param
 	}
 	defer s.release(taskID)
 
+	// 数据库写入不能跟随请求取消：手动执行时 ctx 是 HTTP 请求上下文，客户端
+	// 断开后若继续用它落库，执行记录会永久停留在 running。
+	dbCtx := context.WithoutCancel(ctx)
+
 	var task model.ScheduledTask
-	if err := s.db.WithContext(ctx).First(&task, taskID).Error; err != nil {
+	if err := s.db.WithContext(dbCtx).First(&task, taskID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -162,8 +197,9 @@ func (s *Scheduler) run(ctx context.Context, taskID int64, trigger string, param
 	run := model.TaskRun{
 		TaskID: task.ID, TaskName: task.Name, Trigger: trigger,
 		Status: "running", StartedAt: time.Now(),
+		InstanceID: s.instanceID,
 	}
-	if err := s.db.WithContext(ctx).Create(&run).Error; err != nil {
+	if err := s.db.WithContext(dbCtx).Create(&run).Error; err != nil {
 		return nil, fmt.Errorf("task: 创建执行记录失败: %w", err)
 	}
 
@@ -188,18 +224,18 @@ func (s *Scheduler) run(ctx context.Context, taskID int64, trigger string, param
 	run.Message = kit.TruncateString(message, 1024)
 	run.FinishedAt = finished
 	run.DurationMs = finished.Sub(run.StartedAt).Milliseconds()
-	if err := s.db.WithContext(ctx).Save(&run).Error; err != nil {
-		logger.WarnCtx(ctx, "task: 更新执行记录失败", logger.Err(err))
+	if err := s.db.WithContext(dbCtx).Save(&run).Error; err != nil {
+		logger.WarnCtx(dbCtx, "task: 更新执行记录失败", logger.Err(err))
 	}
-	if err := s.db.WithContext(ctx).Model(&model.ScheduledTask{}).Where("id = ?", task.ID).
+	if err := s.db.WithContext(dbCtx).Model(&model.ScheduledTask{}).Where("id = ?", task.ID).
 		Updates(map[string]any{
 			"last_run_at":  finished,
 			"last_status":  status,
 			"last_message": kit.TruncateString(message, 512),
 		}).Error; err != nil {
-		logger.WarnCtx(ctx, "task: 更新任务状态失败", logger.Err(err))
+		logger.WarnCtx(dbCtx, "task: 更新任务状态失败", logger.Err(err))
 	}
-	s.cleanupRuns(ctx, task.ID)
+	s.cleanupRuns(dbCtx, task.ID)
 	return &run, nil
 }
 

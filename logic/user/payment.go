@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/chihqiang/ten-go/core/cast"
+	"github.com/chihqiang/ten-go/rest"
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/crypt"
@@ -18,6 +20,9 @@ import (
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
+
+// ErrPaymentServiceUnavailable 表示支付所需的资产服务未初始化。
+var ErrPaymentServiceUnavailable = rest.NewStatusError(http.StatusServiceUnavailable, "支付服务暂不可用")
 
 // PaymentIntentRequest 是创建支付意图的入参。
 type PaymentIntentRequest struct {
@@ -123,11 +128,17 @@ func (s *PaymentLogic) CreateIntent(ctx context.Context, req PaymentIntentReques
 
 	var created *model.PaymentIntent
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 创建幂等：相同 clientToken 直接复用支付意图。
+		// 创建幂等：相同 clientToken 直接复用支付意图。幂等键按付款人隔离，
+		// 避免不同用户使用相同键时拿到对方的支付意图。
 		if token := strings.TrimSpace(req.ClientToken); token != "" {
 			var existing model.PaymentIntent
-			err := tx.Where("client_token = ?", token).First(&existing).Error
+			err := tx.Where("client_token = ? AND payer_type = ? AND payer_id = ?",
+				token, req.PayerType, req.PayerID).First(&existing).Error
 			if err == nil {
+				// 幂等键必须对应同一组参数；参数变化时不能静默复用旧金额。
+				if existing.Amount != req.Amount || existing.Currency != currency {
+					return commonlogic.ErrIdempotencyConflict
+				}
 				// 只有仍可支付的意图才复用；过期/关闭/已支付时释放幂等键，重新创建。
 				if (existing.Status == model.PaymentIntentPending || existing.Status == model.PaymentIntentPaying) &&
 					(existing.ExpiresAt == nil || existing.ExpiresAt.After(now)) {
@@ -137,7 +148,7 @@ func (s *PaymentLogic) CreateIntent(ctx context.Context, req PaymentIntentReques
 				if err := tx.Model(&existing).Update("client_token", nil).Error; err != nil {
 					return err
 				}
-			} else if err != gorm.ErrRecordNotFound {
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
 		}
@@ -149,10 +160,15 @@ func (s *PaymentLogic) CreateIntent(ctx context.Context, req PaymentIntentReques
 			[]string{model.PaymentIntentPending, model.PaymentIntentPaying}, now).
 			Order("id DESC").First(&existing).Error
 		if err == nil {
+			// 复用前必须确认金额、币种和付款人一致，避免改价后仍按旧金额收款。
+			if existing.Amount != req.Amount || existing.Currency != currency ||
+				existing.PayerType != req.PayerType || existing.PayerID != req.PayerID {
+				return commonlogic.ErrIntentConflict
+			}
 			created = &existing
 			return nil
 		}
-		if err != gorm.ErrRecordNotFound {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 
@@ -210,14 +226,14 @@ func (s *PaymentLogic) PublicByToken(ctx context.Context, token string) (*Public
 	tokenHash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
 	if err := s.db.WithContext(ctx).Where("token_hash = ?", tokenHash).
 		First(&record).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, commonlogic.ErrInvalidToken
 		}
 		return nil, fmt.Errorf("payment: 查询支付 token 失败: %w", err)
 	}
 	var intent model.PaymentIntent
 	if err := s.db.WithContext(ctx).First(&intent, intentID).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, commonlogic.ErrIntentNotFound
 		}
 		return nil, fmt.Errorf("payment: 查询支付意图失败: %w", err)
@@ -362,14 +378,14 @@ func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int6
 	bizID, payerID, amount := claims.BizID, claims.PayerID, claims.Amount
 	var tokenRecord model.PaymentToken
 	if err := s.db.WithContext(ctx).Where("token_hash = ? AND used_at IS NULL", fmt.Sprintf("%x", sha256.Sum256([]byte(token)))).First(&tokenRecord).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, commonlogic.ErrInvalidToken
 		}
 		return nil, fmt.Errorf("payment: 查询支付 token 失败: %w", err)
 	}
 	var intent model.PaymentIntent
 	if err := s.db.WithContext(ctx).First(&intent, intentID).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, commonlogic.ErrIntentNotFound
 		}
 		return nil, fmt.Errorf("payment: 查询支付意图失败: %w", err)
@@ -387,6 +403,10 @@ func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int6
 	if intent.ExpiresAt != nil && s.now().After(*intent.ExpiresAt) {
 		s.markExpired(ctx, &intent)
 		return nil, commonlogic.ErrTokenExpired
+	}
+	if s.assets == nil {
+		// 资产服务缺失时不能「跳过扣款但仍标记已支付」。
+		return nil, ErrPaymentServiceUnavailable
 	}
 	// 原子占用 token，避免并发请求同时进入业务扣款。
 	claimed := s.db.WithContext(ctx).Model(&model.PaymentToken{}).
@@ -413,15 +433,13 @@ func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int6
 
 	now := s.now()
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if s.assets != nil {
-			if err := s.assets.DeductAssetTx(ctx, tx, commonlogic.AssetChange{
-				UserID: userID, AssetType: model.AssetTypeBalance, Amount: intent.Amount,
-				Reason: "余额支付", BizType: intent.BizType, BizID: fmt.Sprintf("%d", intent.BizID),
-				OperatorType: model.OperatorTypeUser, OperatorID: userID,
-				IdempotencyKey: fmt.Sprintf("payment:%d", intent.ID),
-			}); err != nil {
-				return err
-			}
+		if err := s.assets.DeductAssetTx(ctx, tx, commonlogic.AssetChange{
+			UserID: userID, AssetType: model.AssetTypeBalance, Amount: intent.Amount,
+			Reason: "余额支付", BizType: intent.BizType, BizID: fmt.Sprintf("%d", intent.BizID),
+			OperatorType: model.OperatorTypeUser, OperatorID: userID,
+			IdempotencyKey: fmt.Sprintf("payment:%d", intent.ID),
+		}); err != nil {
+			return err
 		}
 		if err := tx.Model(&model.PaymentTransaction{}).Where("id = ?", transaction.ID).
 			Updates(map[string]any{"status": model.PaymentTransactionPaid, "paid_at": now}).Error; err != nil {
@@ -449,7 +467,7 @@ func (s *PaymentLogic) FindIntentByBiz(ctx context.Context, bizType string, bizI
 	var intent model.PaymentIntent
 	if err := s.db.WithContext(ctx).Where("biz_type = ? AND biz_id = ?", bizType, bizID).
 		Order("id DESC").First(&intent).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, commonlogic.ErrIntentNotFound
 		}
 		return nil, fmt.Errorf("payment: 查询支付意图失败: %w", err)

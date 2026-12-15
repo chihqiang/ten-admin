@@ -322,14 +322,32 @@ func (l *UserLogic) ResetPassword(ctx context.Context, id int64, password string
 
 // Delete 删除用户。
 func (l *UserLogic) Delete(ctx context.Context, id int64) error {
-	result := l.db.WithContext(ctx).Delete(&model.User{}, id)
-	if result.Error != nil {
-		return fmt.Errorf("user: 删除用户失败: %w", result.Error)
+	var result *gorm.DB
+	err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := releaseUsername(tx, id); err != nil {
+			return err
+		}
+		result = tx.Delete(&model.User{}, id)
+		return result.Error
+	})
+	if err != nil {
+		return fmt.Errorf("user: 删除用户失败: %w", err)
 	}
 	if result.RowsAffected == 0 {
 		return ErrUserNotFound
 	}
 	_ = l.revokeCredentials(ctx, id)
+	return nil
+}
+
+// releaseUsername 在软删除前改写用户名，释放唯一键。用户表使用软删除，
+// 若保留原用户名，之后重新注册同名账号会命中唯一索引却查不到记录。
+func releaseUsername(tx *gorm.DB, id int64) error {
+	tombstone := fmt.Sprintf("deleted-%d-%d", id, time.Now().UnixNano())
+	if err := tx.Model(&model.User{}).Where("id = ?", id).
+		UpdateColumn("username", tombstone).Error; err != nil {
+		return fmt.Errorf("user: 释放用户名失败: %w", err)
+	}
 	return nil
 }
 

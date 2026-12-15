@@ -22,6 +22,7 @@ import (
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/core/oidc"
+	"chihqiang/ten-admin/core/repository/auditlog"
 	"chihqiang/ten-admin/core/repository/authz"
 	"chihqiang/ten-admin/core/repository/session"
 	"chihqiang/ten-admin/core/repository/task"
@@ -77,6 +78,8 @@ type ServiceContext struct {
 	TaskHandlers *task.Handlers
 	// Scheduler 是任务调度器。
 	Scheduler *task.Scheduler
+	// AuditWriter 异步写入操作日志。
+	AuditWriter *auditlog.Writer
 }
 
 // NewServiceContext 初始化数据库、Redis、存储、请求解密、授权、会话、验证码与任务基础设施。
@@ -211,6 +214,7 @@ func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext,
 		RunRetention:   cfg.Task.RunRetention,
 		MaxRunsPerTask: cfg.Task.MaxRunsPerTask,
 		Locker:         taskLocker,
+		InstanceID:     schedulerInstanceID(cfg),
 	})
 
 	sc := &ServiceContext{
@@ -230,6 +234,7 @@ func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext,
 		UserSession:    session.NewUserSession(db),
 		TaskHandlers:   handlers,
 		Scheduler:      scheduler,
+		AuditWriter:    auditlog.NewWriter(db),
 	}
 	logger.Info("svc: 核心组件初始化完成", logger.String("driver", string(cfg.DB.Driver)))
 	return sc, nil
@@ -257,6 +262,9 @@ func ensureSQLiteDir(cfg orm.Config) error {
 
 // Close 按依赖顺序释放验证码、Redis 与数据库连接。
 func (sc *ServiceContext) Close() {
+	if sc.AuditWriter != nil {
+		sc.AuditWriter.Close()
+	}
 	if sc.Captcha != nil {
 		sc.Captcha.Close()
 	}
@@ -270,4 +278,14 @@ func (sc *ServiceContext) Close() {
 			logger.Error("svc: 关闭数据库失败", logger.Err(err))
 		}
 	}
+}
+
+// schedulerInstanceID 生成任务执行记录的实例标识。默认使用 host:port，
+// 保证同一进程重启前后标识稳定，同时区分同机多端口的实例。
+func schedulerInstanceID(cfg config.Config) string {
+	host, err := os.Hostname()
+	if err != nil || strings.TrimSpace(host) == "" {
+		host = "unknown"
+	}
+	return fmt.Sprintf("%s:%d", host, cfg.Port)
 }

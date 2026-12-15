@@ -17,6 +17,7 @@ import (
 	jwtlib "github.com/golang-jwt/jwt/v5"
 	"gorm.io/gorm"
 
+	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/core/oidc"
 	"chihqiang/ten-admin/core/permission"
 	"chihqiang/ten-admin/core/repository/oauth"
@@ -388,10 +389,15 @@ func (l *OAuthLogic) authenticateClient(ctx context.Context, clientID, secret st
 		return nil, ErrInvalidClient
 	}
 	if client.SecretHash != "" {
-		sum := sha256.Sum256([]byte(secret))
-		encoded := hex.EncodeToString(sum[:])
-		if subtle.ConstantTimeCompare([]byte(encoded), []byte(client.SecretHash)) != 1 {
+		matched, legacy := kit.MatchOAuthSecret(client.SecretHash, secret)
+		if !matched {
 			return nil, ErrInvalidClient
+		}
+		if legacy {
+			// 旧版是单次 SHA-256 摘要，校验通过后静默升级为 bcrypt。
+			if hashed, hashErr := kit.HashOAuthSecret(secret); hashErr == nil {
+				_ = l.clients.UpdateClientSecret(ctx, client.ClientID, hashed)
+			}
 		}
 	}
 	return client, nil
@@ -638,6 +644,11 @@ func (l *OAuthLogic) Introspect(ctx context.Context, rawToken, clientID, clientS
 	client, err := l.authenticateClient(ctx, clientID, clientSecret)
 	if err != nil {
 		return nil, err
+	}
+	// introspect 会泄露令牌是否存在、主体与 scope，只允许持有 secret 的
+	// 机密客户端调用；公共客户端只能通过 /oauth/revoke 撤销自己的令牌。
+	if client.SecretHash == "" {
+		return nil, ErrInvalidClient
 	}
 	hash := sha256.Sum256([]byte(rawToken))
 	sum := hex.EncodeToString(hash[:])

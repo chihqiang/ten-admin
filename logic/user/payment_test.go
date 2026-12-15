@@ -22,7 +22,11 @@ func paymentTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := orm.New(orm.Config{Driver: orm.DriverSQLite, Database: fmt.Sprintf("file:payment_%d?mode=memory&cache=shared", time.Now().UnixNano())})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.PaymentIntent{}, &model.PaymentToken{}, &model.PaymentTransaction{}, &model.PaymentRefund{}, &model.PaymentEvent{}))
+	require.NoError(t, db.AutoMigrate(
+		&model.User{}, &model.UserAssetLog{},
+		&model.PaymentIntent{}, &model.PaymentToken{}, &model.PaymentTransaction{},
+		&model.PaymentRefund{}, &model.PaymentEvent{},
+	))
 	t.Cleanup(func() { _ = orm.Close(db) })
 	return db
 }
@@ -36,9 +40,15 @@ func paymentTestCore(t *testing.T, db *gorm.DB) *svc.ServiceContext {
 
 func paymentTestService(t *testing.T, db *gorm.DB) *PaymentLogic {
 	t.Helper()
-	service, err := NewPaymentLogic(paymentTestCore(t, db))
+	core := paymentTestCore(t, db)
+	service, err := NewPaymentLogic(core)
 	require.NoError(t, err)
-	service.assets = nil
+	// 余额支付依赖资产账本，测试中使用真实实现并预置付款人余额。
+	service.assets = NewUserAssetLogic(core)
+	require.NoError(t, db.Create(&model.User{
+		ID: 7, Username: "payer", Password: "not-used",
+		Status: model.StatusEnabled, Balance: 100000,
+	}).Error)
 	return service
 }
 
@@ -175,4 +185,81 @@ func TestExpiredIntentIsRecreated(t *testing.T) {
 	var old model.PaymentIntent
 	require.NoError(t, db.First(&old, first.Intent.ID).Error)
 	assert.Nil(t, old.ClientToken)
+}
+
+// TestPayBalanceWithAssetsNilFails 验证资产服务缺失时拒绝支付且不标记成功。
+func TestPayBalanceWithAssetsNilFails(t *testing.T) {
+	db := paymentTestDB(t)
+	core := paymentTestCore(t, db)
+	service, err := NewPaymentLogic(core)
+	require.NoError(t, err)
+	service.assets = nil
+
+	created, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
+		BizType: "test_biz", BizID: 1, PayerType: commonlogic.PayerTypeUser,
+		PayerID: 7, Amount: 100,
+	})
+	require.NoError(t, err)
+
+	_, err = service.PayBalance(context.Background(), created.Token, 7)
+	require.ErrorIs(t, err, ErrPaymentServiceUnavailable)
+
+	var intent model.PaymentIntent
+	require.NoError(t, db.First(&intent, created.Intent.ID).Error)
+	assert.Equal(t, model.PaymentIntentPending, intent.Status, "扣款失败时支付意图必须保持 pending")
+}
+
+// TestCreateIntentIdempotencyScopedByPayer 验证不同付款人可使用相同幂等键。
+func TestCreateIntentIdempotencyScopedByPayer(t *testing.T) {
+	db := paymentTestDB(t)
+	service := paymentTestService(t, db)
+	ctx := context.Background()
+
+	first, err := service.CreateIntent(ctx, PaymentIntentRequest{
+		BizType: "order", BizID: 1, PayerType: commonlogic.PayerTypeUser,
+		PayerID: 7, Amount: 100, ClientToken: "shared-key",
+	})
+	require.NoError(t, err)
+
+	second, err := service.CreateIntent(ctx, PaymentIntentRequest{
+		BizType: "order", BizID: 2, PayerType: commonlogic.PayerTypeUser,
+		PayerID: 8, Amount: 100, ClientToken: "shared-key",
+	})
+	require.NoError(t, err)
+	assert.NotEqual(t, first.Intent.ID, second.Intent.ID, "幂等键不能跨付款人复用")
+	assert.EqualValues(t, 8, second.Intent.PayerID)
+}
+
+// TestCreateIntentRejectsMismatchedReuse 验证复用意图或幂等键时校验参数一致性。
+func TestCreateIntentRejectsMismatchedReuse(t *testing.T) {
+	db := paymentTestDB(t)
+	service := paymentTestService(t, db)
+	ctx := context.Background()
+
+	_, err := service.CreateIntent(ctx, PaymentIntentRequest{
+		BizType: "order", BizID: 10, PayerType: commonlogic.PayerTypeUser,
+		PayerID: 7, Amount: 100, ClientToken: "key-10",
+	})
+	require.NoError(t, err)
+
+	// 同一幂等键改了金额。
+	_, err = service.CreateIntent(ctx, PaymentIntentRequest{
+		BizType: "order", BizID: 10, PayerType: commonlogic.PayerTypeUser,
+		PayerID: 7, Amount: 200, ClientToken: "key-10",
+	})
+	assert.ErrorIs(t, err, commonlogic.ErrIdempotencyConflict)
+
+	// 同一业务单不带幂等键但金额不一致。
+	_, err = service.CreateIntent(ctx, PaymentIntentRequest{
+		BizType: "order", BizID: 10, PayerType: commonlogic.PayerTypeUser,
+		PayerID: 7, Amount: 300,
+	})
+	assert.ErrorIs(t, err, commonlogic.ErrIntentConflict)
+
+	// 同一业务单但付款人不一致。
+	_, err = service.CreateIntent(ctx, PaymentIntentRequest{
+		BizType: "order", BizID: 10, PayerType: commonlogic.PayerTypeUser,
+		PayerID: 8, Amount: 100,
+	})
+	assert.ErrorIs(t, err, commonlogic.ErrIntentConflict)
 }

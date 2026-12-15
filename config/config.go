@@ -35,6 +35,8 @@ var (
 	ErrInvalidRateWindow = errors.New("config: security.login.rateWindow 必须为正数")
 	// ErrInvalidTrustedProxy 表示可信代理地址不是合法的 IP 或 CIDR。
 	ErrInvalidTrustedProxy = errors.New("config: security.trustedProxies 必须是合法的 IP 或 CIDR")
+	// ErrInvalidPublicURL 表示对外访问地址不是合法的绝对地址。
+	ErrInvalidPublicURL = errors.New("config: publicUrl 必须是 http/https 绝对地址，非 localhost 必须使用 https")
 	// ErrInvalidAuditRetention 表示审计日志保留期配置非法。
 	ErrInvalidAuditRetention = errors.New("config: audit.retention 不能为负数")
 	// ErrWeakJWTSecret 表示 JWT 密钥过短或仍为示例值。
@@ -82,6 +84,9 @@ var weakAdminPasswords = map[string]struct{}{
 // health 等服务器配置直接写在配置文件顶层，可直接传给 NewServer。
 type Config struct {
 	rest.Config
+	// PublicURL 是服务对外访问地址（如 https://admin.example.com）。非空时
+	// OIDC Discovery 用它生成 issuer 与各 endpoint，避免受 Host 头影响。
+	PublicURL    string       `json:",optional"`
 	DB           orm.Config   `json:"db"`
 	JWT          JWT          `json:"jwt"`
 	Authz        Authz        `json:"authz"`
@@ -302,6 +307,9 @@ func (c Config) Validate() error {
 	if c.DB.Driver == "" {
 		return ErrMissingDriver
 	}
+	if err := validatePublicURL(c.PublicURL); err != nil {
+		return err
+	}
 	if c.JWT.Secret == "" {
 		return ErrMissingJWTSecret
 	}
@@ -387,4 +395,30 @@ func (c Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+// validatePublicURL 校验对外访问地址。空值表示未配置，允许从请求推导。
+func validatePublicURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" ||
+		(parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ErrInvalidPublicURL
+	}
+	if parsed.Scheme != "https" && !isLocalHostname(parsed.Hostname()) {
+		return ErrInvalidPublicURL
+	}
+	return nil
+}
+
+func isLocalHostname(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	default:
+		return false
+	}
 }

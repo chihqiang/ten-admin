@@ -7,6 +7,10 @@ name: ${APP_NAME:-ten-admin}
 host: ${APP_HOST:-0.0.0.0}
 port: ${APP_PORT:-8080}
 
+# 服务对外访问地址（生产必须配置为 https），用于固定 OIDC Discovery 的
+# issuer 与 endpoint，避免依赖请求 Host 头。
+publicUrl: ${APP_PUBLIC_URL:-}
+
 health:
   enabled: true
   path: /health

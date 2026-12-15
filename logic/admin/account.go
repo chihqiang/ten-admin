@@ -232,7 +232,7 @@ func (l *AccountLogic) Create(ctx context.Context, operatorID int64, req *Create
 		return nil, err
 	}
 
-	encoded, err := hash.BcryptHashDefault(req.Password)
+	encoded, err := hash.BcryptHash(req.Password, commonlogic.PasswordHashCost)
 	if err != nil {
 		return nil, fmt.Errorf("account: 加密密码失败: %w", err)
 	}
@@ -409,6 +409,13 @@ func (l *AccountLogic) Delete(ctx context.Context, operatorID, id int64) error {
 			if err := l.ensureLastSuperAdminRemains(ctx, tx, &target); err != nil {
 				return err
 			}
+		}
+		// 账号是软删除，uniqueIndex 仍会占用原用户名。删除前改写成一次性
+		// tombstone，允许后续重新创建同名账号。
+		tombstone := fmt.Sprintf("deleted-%d-%d", target.ID, time.Now().UnixNano())
+		if err := tx.Model(&model.Account{}).Where("id = ?", id).
+			UpdateColumn("username", tombstone).Error; err != nil {
+			return fmt.Errorf("account: 释放账号名失败: %w", err)
 		}
 		result = tx.Delete(&model.Account{}, id)
 		return result.Error

@@ -7,6 +7,10 @@ name: ten-admin
 host: 0.0.0.0
 port: 8080
 
+# 服务对外访问地址。配置后 OIDC Discovery 中的 issuer / endpoint 固定使用
+# 该地址，不再依赖请求的 Host 头。开发环境可留空。
+publicUrl: ""
+
 health:
   enabled: true
   path: /health

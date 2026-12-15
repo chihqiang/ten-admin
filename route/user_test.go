@@ -353,3 +353,35 @@ func TestUserAddressRoutes(t *testing.T) {
 		fmt.Sprintf("/api/v1/user/addresses/%d", address.ID), token, "")
 	require.Equal(t, http.StatusOK, deleted.Code, deleted.Body.String())
 }
+
+// TestUserLoginFailureLock 验证 C 端登录连续失败会锁定账号，且不波及其他用户。
+func TestUserLoginFailureLock(t *testing.T) {
+	server := newTestServerWithConfig(t, false, func(cfg *config.Config) {
+		cfg.Security.Login = config.LoginSecurity{
+			MaxFailures: 3, LockDuration: time.Minute,
+			RateLimit: 100, RateWindow: time.Minute,
+		}
+	})
+
+	for _, username := range []string{"lock-user", "other-user"} {
+		resp := do(t, server, http.MethodPost, "/api/v1/user/auth/register", "",
+			fmt.Sprintf(`{"username":%q,"password":"password123"}`, username))
+		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	}
+
+	for i := 0; i < 3; i++ {
+		resp := do(t, server, http.MethodPost, "/api/v1/user/auth/login", "",
+			`{"username":"lock-user","password":"wrong-password"}`)
+		require.Equal(t, http.StatusUnauthorized, resp.Code, resp.Body.String())
+	}
+
+	locked := do(t, server, http.MethodPost, "/api/v1/user/auth/login", "",
+		`{"username":"lock-user","password":"password123"}`)
+	require.Equal(t, http.StatusTooManyRequests, locked.Code, locked.Body.String())
+	assert.Contains(t, locked.Body.String(), "登录失败次数过多")
+
+	// 失败记录按用户隔离，其他用户仍可正常登录。
+	other := do(t, server, http.MethodPost, "/api/v1/user/auth/login", "",
+		`{"username":"other-user","password":"password123"}`)
+	require.Equal(t, http.StatusOK, other.Code, other.Body.String())
+}

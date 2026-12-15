@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 
@@ -28,6 +29,28 @@ func (r *IPResolver) ClientIP(req *http.Request) string {
 		return rest.ClientIP(req)
 	}
 	return rest.ClientIPTrusted(req, r.trusted)
+}
+
+// IsTrustedRemote 报告请求的直接来源地址是否在可信代理列表中。只有来自
+// 可信代理的 X-Forwarded-* 头才应当被采信。
+func (r *IPResolver) IsTrustedRemote(remoteAddr string) bool {
+	if r == nil || len(r.trusted) == 0 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	for _, prefix := range r.trusted {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseIPNet 把单个 IP 或 CIDR 解析为可信代理网段。

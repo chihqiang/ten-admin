@@ -83,6 +83,22 @@ func TestCreateAccountDuplicateUsername(t *testing.T) {
 	assert.Equal(t, 409, rest.StatusOf(err), "重复账号名应映射为 409")
 }
 
+// TestDeleteAccountAllowsUsernameReuse 验证软删除账号后可以重建同名账号。
+func TestDeleteAccountAllowsUsernameReuse(t *testing.T) {
+	database := newTestDB(t)
+	ctx := context.Background()
+	accounts := newTestAccountLogic(t, database)
+	operator := ensureOperator(t, database)
+
+	created, err := accounts.Create(ctx, operator.ID, &CreateAccountRequest{Username: "reuse", Password: "reuse12345"})
+	require.NoError(t, err)
+	require.NoError(t, accounts.Delete(ctx, operator.ID, created.ID))
+
+	recreated, err := accounts.Create(ctx, operator.ID, &CreateAccountRequest{Username: "reuse", Password: "reuse12345"})
+	require.NoError(t, err, "软删除后应允许重新创建同名账号")
+	assert.NotEqual(t, created.ID, recreated.ID)
+}
+
 func TestCreateAccountWithUnknownRole(t *testing.T) {
 	database := newTestDB(t)
 	accounts := newTestAccountLogic(t, database)

@@ -371,3 +371,25 @@ func TestDeployConfigRequiresStrongEnv(t *testing.T) {
 	assert.True(t, secure.Admin.MustChangePassword)
 	assert.NotEmpty(t, secure.Security.TrustedProxies)
 }
+
+func TestValidatePublicURL(t *testing.T) {
+	base := Config{
+		DB:       orm.Config{Driver: orm.DriverSQLite},
+		JWT:      JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour},
+		Security: Security{Password: Password{MinLength: 8}},
+	}
+	for _, value := range []string{
+		"", "https://admin.example.com", "http://localhost:3000", "http://127.0.0.1:8080",
+	} {
+		cfg := base
+		cfg.PublicURL = value
+		assert.NoError(t, cfg.Validate(), value)
+	}
+	for _, value := range []string{
+		"admin.example.com", "ftp://admin.example.com", "http://admin.example.com",
+	} {
+		cfg := base
+		cfg.PublicURL = value
+		assert.ErrorIs(t, cfg.Validate(), ErrInvalidPublicURL, value)
+	}
+}

@@ -366,7 +366,7 @@ func (l *AuthLogic) signAccessToken(account *model.Account, sid string, now time
 // dummyBcryptMatch 在账号不存在时执行一次等价耗时的密码比较。
 func (l *AuthLogic) dummyBcryptMatch(password string) {
 	l.dummyOnce.Do(func() {
-		l.dummyHash, _ = hash.BcryptHashDefault("ten-admin-dummy-password")
+		l.dummyHash, _ = hash.BcryptHash("ten-admin-dummy-password", commonlogic.PasswordHashCost)
 	})
 	if l.dummyHash != "" {
 		_ = hash.BcryptMatch(l.dummyHash, password)
@@ -486,7 +486,8 @@ func (l *AuthLogic) ensureNotLocked(ctx context.Context, username, ip string) er
 	}
 	var attempt model.LoginAttempt
 	err := l.db.WithContext(ctx).
-		First(&attempt, "username = ? AND ip = ?", l.loginAttemptKey(username), ip).Error
+		First(&attempt, "subject_type = ? AND username = ? AND ip = ?",
+			model.LoginSubjectAccount, l.loginAttemptKey(username), ip).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
@@ -524,14 +525,15 @@ func (l *AuthLogic) recordLoginFailure(ctx context.Context, username, ip string)
 		"updated_at": now,
 	}
 	result := l.db.WithContext(ctx).Model(&model.LoginAttempt{}).
-		Where("username = ? AND ip = ?", key, ip).
+		Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectAccount, key, ip).
 		Updates(updates)
 	if result.Error != nil {
 		logger.WarnCtx(ctx, "auth: 更新登录失败次数失败", logger.Err(result.Error))
 	}
 	if result.RowsAffected == 0 {
 		attempt := model.LoginAttempt{
-			Username: key, IP: ip, Failures: 1, UpdatedAt: now,
+			SubjectType: model.LoginSubjectAccount,
+			Username:    key, IP: ip, Failures: 1, UpdatedAt: now,
 		}
 		if attempt.Failures >= l.login.MaxFailures {
 			attempt.Failures = 0
@@ -540,7 +542,7 @@ func (l *AuthLogic) recordLoginFailure(ctx context.Context, username, ip string)
 		if err := l.db.WithContext(ctx).Create(&attempt).Error; err != nil {
 			// 并发首次失败会撞复合主键，重试一次原子更新即可。
 			retry := l.db.WithContext(ctx).Model(&model.LoginAttempt{}).
-				Where("username = ? AND ip = ?", key, ip).
+				Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectAccount, key, ip).
 				Updates(updates)
 			if retry.Error != nil {
 				logger.WarnCtx(ctx, "auth: 记录登录失败次数失败", logger.Err(retry.Error))
@@ -575,7 +577,7 @@ func (l *AuthLogic) resetLoginFailures(ctx context.Context, username, ip string)
 		return
 	}
 	if err := l.db.WithContext(ctx).
-		Where("username = ? AND ip = ?", l.loginAttemptKey(username), ip).
+		Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectAccount, l.loginAttemptKey(username), ip).
 		Delete(&model.LoginAttempt{}).Error; err != nil {
 		logger.WarnCtx(ctx, "auth: 清除登录失败记录失败", logger.Err(err))
 	}

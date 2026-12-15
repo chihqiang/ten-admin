@@ -27,11 +27,17 @@ type OAuthHandler struct {
 	limiter    *kit.Limiter
 	ipResolver *httpx.IPResolver
 	signer     *oidc.Signer
+	// baseURL 是配置的对外访问地址；非空时不再从 Host 推导。
+	baseURL string
 }
 
 // NewOAuthHandler 创建 OAuthHandler。
 func NewOAuthHandler(core *svc.ServiceContext) *OAuthHandler {
-	return &OAuthHandler{logic: commonlogic.NewOAuthLogic(core), limiter: core.OAuthTokenLimiter, ipResolver: core.IPResolver, signer: core.OIDCSigner}
+	return &OAuthHandler{
+		logic: commonlogic.NewOAuthLogic(core), limiter: core.OAuthTokenLimiter,
+		ipResolver: core.IPResolver, signer: core.OIDCSigner,
+		baseURL: strings.TrimRight(strings.TrimSpace(core.Config.PublicURL), "/"),
+	}
 }
 
 // Token 处理 POST /oauth/token。
@@ -98,6 +104,10 @@ func (h *OAuthHandler) ValidateLogout(w http.ResponseWriter, r *http.Request) {
 
 // Introspect 处理 POST /oauth/introspect。
 func (h *OAuthHandler) Introspect(w http.ResponseWriter, r *http.Request) {
+	if !h.allowRequest(r, "introspect") {
+		h.writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "请求过于频繁")
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "请求参数无效")
 		return
@@ -117,6 +127,10 @@ func (h *OAuthHandler) Introspect(w http.ResponseWriter, r *http.Request) {
 
 // Revoke 处理 POST /oauth/revoke。
 func (h *OAuthHandler) Revoke(w http.ResponseWriter, r *http.Request) {
+	if !h.allowRequest(r, "revoke") {
+		h.writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "请求过于频繁")
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "请求参数无效")
 		return
@@ -212,18 +226,33 @@ func (h *OAuthHandler) Discovery(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OAuthHandler) requestBaseURL(r *http.Request) string {
+	if h.baseURL != "" {
+		return h.baseURL
+	}
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	if forwarded := r.Header.Get("X-Forwarded-Proto"); forwarded != "" {
-		scheme = forwarded
+	// 只有来自可信代理的 X-Forwarded-Proto 才采信，避免客户端伪造协议头
+	// 污染 OIDC 元数据中的 issuer 与 endpoint。
+	if h.ipResolver != nil && h.ipResolver.IsTrustedRemote(r.RemoteAddr) {
+		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); forwarded == "http" || forwarded == "https" {
+			scheme = forwarded
+		}
 	}
 	return scheme + "://" + r.Host
 }
 
 func (h *OAuthHandler) writeOAuthError(w http.ResponseWriter, status int, code, description string) {
 	h.writeJSON(w, status, map[string]string{"error": code, "error_description": description})
+}
+
+// allowRequest 按客户端 IP 对 OAuth 端点做限流。
+func (h *OAuthHandler) allowRequest(r *http.Request, action string) bool {
+	if h.limiter == nil || h.ipResolver == nil {
+		return true
+	}
+	return h.limiter.AllowContext(r.Context(), action+":"+h.ipResolver.ClientIP(r))
 }
 
 func (h *OAuthHandler) writeJSON(w http.ResponseWriter, status int, value any) {

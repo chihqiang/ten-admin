@@ -56,8 +56,8 @@ type PaymentIntent struct {
 	BizID          int64      `gorm:"not null;index:idx_payment_intent_biz;comment:业务ID" json:"bizId"`
 	BizNo          string     `gorm:"size:64;not null;comment:业务单号" json:"bizNo"`
 	BizTitle       string     `gorm:"size:128;comment:业务标题" json:"bizTitle"`
-	PayerType      int8       `gorm:"not null;comment:付款人类型" json:"payerType"`
-	PayerID        int64      `gorm:"not null;index;comment:付款人ID" json:"payerId"`
+	PayerType      int8       `gorm:"not null;uniqueIndex:uidx_payment_intent_payer_client,priority:1;comment:付款人类型" json:"payerType"`
+	PayerID        int64      `gorm:"not null;index;uniqueIndex:uidx_payment_intent_payer_client,priority:2;comment:付款人ID" json:"payerId"`
 	Amount         int64      `gorm:"not null;comment:应收金额，单位分" json:"amount"`
 	Currency       string     `gorm:"size:8;not null;default:CNY;comment:币种" json:"currency"`
 	PaidAmount     int64      `gorm:"not null;default:0;comment:已支付金额，单位分" json:"paidAmount"`
@@ -65,7 +65,7 @@ type PaymentIntent struct {
 	Subject        string     `gorm:"size:128;comment:支付标题" json:"subject"`
 	Description    string     `gorm:"size:255;comment:支付说明" json:"description"`
 	Status         string     `gorm:"size:24;not null;index:idx_payment_intent_status;comment:支付状态" json:"status"`
-	ClientToken    *string    `gorm:"size:64;uniqueIndex;comment:创建幂等键" json:"-"`
+	ClientToken    *string    `gorm:"size:64;uniqueIndex:uidx_payment_intent_payer_client,priority:3;comment:创建幂等键" json:"-"`
 	ReturnURL      string     `gorm:"size:255;comment:支付完成返回地址" json:"returnUrl"`
 	Metadata       string     `gorm:"type:text;comment:业务扩展 JSON" json:"metadata"`
 	ExpiresAt      *time.Time `gorm:"index;comment:过期时间" json:"expiresAt"`
