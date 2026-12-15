@@ -167,20 +167,13 @@ func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext,
 	authorizer := authz.NewWithCache(ctx, db, cfg.Authz.SuperRoles, cfg.Authz.CacheTTL, authzCache)
 
 	// 验证码与 Passkey 都是短期数据，Redis 可用时共享，否则使用进程内缓存。
-	captchaTTL := cfg.Security.Captcha.TTL
-	if captchaTTL <= 0 {
-		captchaTTL = 5 * time.Minute
-	}
 	var captchaStore cache.Cache
 	if redisClient != nil {
 		captchaStore = cache.NewRedisCache(redisClient)
 	} else {
-		captchaStore = cache.NewMemCache(ctx, captchaTTL, cache.WithLimit(10000))
+		captchaStore = cache.NewMemCache(ctx, cfg.Security.Captcha.TTL, cache.WithLimit(10000))
 	}
-	captchaService := kit.NewCaptcha(captchaStore, kit.CaptchaOptions{
-		TTL: captchaTTL, Length: cfg.Security.Captcha.Length,
-		Width: cfg.Security.Captcha.Width, Height: cfg.Security.Captcha.Height,
-	})
+	captchaService := kit.NewCaptcha(captchaStore, cfg.Security.Captcha)
 
 	// 登录 / OAuth 限流在 Redis 故障时选择放行（fail-open），避免缓存故障导致
 	// 所有人都无法登录；账号锁定仍由数据库兜底。支付限流相反（fail-closed），

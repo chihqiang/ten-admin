@@ -20,7 +20,7 @@ func TestGenerateAndVerify(t *testing.T) {
 	ctx := context.Background()
 	store := cache.NewMemCache(ctx, time.Minute)
 	t.Cleanup(store.Close)
-	service := NewCaptcha(store, CaptchaOptions{TTL: time.Minute, Length: 4, Width: 120, Height: 40})
+	service := NewCaptcha(store, CaptchaConfig{TTL: time.Minute, Length: 4, Width: 120, Height: 40})
 
 	challenge, err := service.Generate(ctx)
 	require.NoError(t, err)
@@ -48,7 +48,7 @@ func TestVerifyCorrectCodeIsOneTime(t *testing.T) {
 	ctx := context.Background()
 	store := cache.NewMemCache(ctx, time.Minute)
 	t.Cleanup(store.Close)
-	service := NewCaptcha(store, CaptchaOptions{TTL: time.Minute})
+	service := NewCaptcha(store, CaptchaConfig{TTL: time.Minute})
 
 	challenge, err := service.Generate(ctx)
 	require.NoError(t, err)
@@ -65,7 +65,7 @@ func TestVerifyIsAtomic(t *testing.T) {
 	ctx := context.Background()
 	store := cache.NewMemCache(ctx, time.Minute)
 	t.Cleanup(store.Close)
-	service := NewCaptcha(store, CaptchaOptions{TTL: time.Minute})
+	service := NewCaptcha(store, CaptchaConfig{TTL: time.Minute})
 
 	challenge, err := service.Generate(ctx)
 	require.NoError(t, err)

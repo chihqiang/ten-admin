@@ -24,12 +24,15 @@ import (
 
 const keyPrefix = "captcha:"
 
-// CaptchaOptions 是验证码生成参数。
-type CaptchaOptions struct {
-	TTL    time.Duration
-	Length int
-	Width  int
-	Height int
+const DefaultCaptchaTTL = 5 * time.Minute
+
+// CaptchaConfig configures login CAPTCHA generation and availability.
+type CaptchaConfig struct {
+	Enabled bool          `json:",default=false"`
+	TTL     time.Duration `json:",default=5m"`
+	Length  int           `json:",default=4"`
+	Width   int           `json:",default=120"`
+	Height  int           `json:",default=40"`
 }
 
 // CaptchaChallenge 是下发给前端的验证码。
@@ -42,14 +45,14 @@ type CaptchaChallenge struct {
 // CaptchaService 负责生成图片、保存答案和一次性校验。
 type CaptchaService struct {
 	store cache.Cache
-	opts  CaptchaOptions
+	opts  CaptchaConfig
 }
 
 // NewCaptcha 创建验证码服务。cache.Cache.TakeValue 负责一次性原子消费：
 // MemCache 在锁内 Get+Delete，RedisCache 使用 GETDEL，因此支持多实例。
-func NewCaptcha(cacheStore cache.Cache, opts CaptchaOptions) *CaptchaService {
+func NewCaptcha(cacheStore cache.Cache, opts CaptchaConfig) *CaptchaService {
 	if opts.TTL <= 0 {
-		opts.TTL = 5 * time.Minute
+		opts.TTL = DefaultCaptchaTTL
 	}
 	if opts.Length < 4 || opts.Length > 8 {
 		opts.Length = 4

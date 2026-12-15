@@ -26,11 +26,11 @@ func TestCaptchaLogicRateLimited(t *testing.T) {
 	ctx := context.Background()
 	store := cache.NewMemCache(ctx, time.Minute)
 	t.Cleanup(store.Close)
-	service := kit.NewCaptcha(store, kit.CaptchaOptions{TTL: time.Minute, Length: 4, Width: 120, Height: 40})
+	service := kit.NewCaptcha(store, kit.CaptchaConfig{TTL: time.Minute, Length: 4, Width: 120, Height: 40})
 	logic := NewCaptchaLogic(&svc.ServiceContext{
 		Captcha: service,
 		Config: config.Config{Security: config.Security{
-			Captcha: config.Captcha{Enabled: true},
+			Captcha: kit.CaptchaConfig{Enabled: true},
 		}},
 	}, kit.NewLimiter(1, time.Minute))
 

@@ -15,6 +15,7 @@ import (
 
 	"chihqiang/ten-admin/core/crypt"
 	"chihqiang/ten-admin/core/httpx"
+	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/core/oidc"
 	paymentrepo "chihqiang/ten-admin/core/repository/payment"
 )
@@ -174,12 +175,12 @@ func (c Config) ServerOptions() []rest.Option {
 type Security struct {
 	// TrustedProxies 是可信反向代理的 IP 或 CIDR。只有来自这些地址的请求
 	// 才会被信任 X-Forwarded-For / X-Real-IP；为空时一律使用 TCP 对端地址。
-	TrustedProxies []string      `json:",optional"`
-	Login          LoginSecurity `json:"login,optional"`
-	Password       Password      `json:"password,optional"`
-	Captcha        Captcha       `json:"captcha,optional"`
-	Passkey        Passkey       `json:"passkey,optional"`
-	OIDC           oidc.Config   `json:"oidc,optional"`
+	TrustedProxies []string          `json:",optional"`
+	Login          LoginSecurity     `json:"login,optional"`
+	Password       Password          `json:"password,optional"`
+	Captcha        kit.CaptchaConfig `json:"captcha,optional"`
+	Passkey        Passkey           `json:"passkey,optional"`
+	OIDC           oidc.Config       `json:"oidc,optional"`
 }
 
 // Passkey 配置 WebAuthn/Passkeys 登录。
@@ -196,15 +197,6 @@ type Passkey struct {
 	ChallengeTTL time.Duration `json:",default=5m"`
 	// UserVerification 取 required / preferred / discouraged；后台账号建议 required。
 	UserVerification string `json:",default=required"`
-}
-
-// Captcha 配置登录图形验证码。
-type Captcha struct {
-	Enabled bool          `json:",default=false"`
-	TTL     time.Duration `json:",default=5m"`
-	Length  int           `json:",default=4"`
-	Width   int           `json:",default=120"`
-	Height  int           `json:",default=40"`
 }
 
 // Password 配置密码复杂度、历史与过期策略。

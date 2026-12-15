@@ -15,6 +15,8 @@ import (
 	"github.com/chihqiang/ten-go/rest/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"chihqiang/ten-admin/core/kit"
 )
 
 // newCORSServer 按配置创建带一个 GET 路由的服务器。
@@ -278,7 +280,7 @@ func TestValidateCaptchaConfig(t *testing.T) {
 	cfg := Config{
 		DB:  orm.Config{Driver: orm.DriverSQLite},
 		JWT: JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour, AllowInsecureSecret: true},
-		Security: Security{Captcha: Captcha{
+		Security: Security{Captcha: kit.CaptchaConfig{
 			Enabled: true, TTL: time.Minute, Length: 3,
 		}},
 	}
