@@ -1,4 +1,4 @@
-package common
+package asset
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/model"
-	"chihqiang/ten-admin/svc"
 )
 
 var (
@@ -47,8 +46,8 @@ const (
 
 var errAssetIdempotent = errors.New("user-asset: 幂等请求已处理")
 
-// AssetChange 是一次积分/余额变动。
-type AssetChange struct {
+// Change describes a balance or points adjustment.
+type Change struct {
 	UserID         int64
 	AssetType      int8
 	Amount         int64
@@ -61,7 +60,7 @@ type AssetChange struct {
 }
 
 // Validate 校验并规范化一次资产变动。
-func (c *AssetChange) Validate() error {
+func (c *Change) Validate() error {
 	if c.UserID <= 0 {
 		return ErrInvalidAssetUser
 	}
@@ -105,7 +104,7 @@ func (c *AssetChange) Validate() error {
 }
 
 // ValidateAssetType 校验资产类型是否可查询。
-func (l *UserAssetLedger) ValidateAssetType(assetType int8) error {
+func (l *Ledger) ValidateAssetType(assetType int8) error {
 	switch assetType {
 	case model.AssetTypePoints, model.AssetTypeBalance:
 		return nil
@@ -114,33 +113,33 @@ func (l *UserAssetLedger) ValidateAssetType(assetType int8) error {
 	}
 }
 
-// UserAssetLedger 提供后台调账和 C 端业务共用的资产流水引擎。
+// Ledger provides transactional balance and points updates with an audit trail.
 //
 // 它只承载事务内的资产增减、幂等和流水落库；后台调账逻辑在 logic/admin，
 // C 端资产变更与查询在 logic/user。
-type UserAssetLedger struct {
+type Ledger struct {
 	db *gorm.DB
 }
 
-// NewUserAssetLedger 创建共享资产流水引擎。
-func NewUserAssetLedger(core *svc.ServiceContext) *UserAssetLedger {
-	return &UserAssetLedger{db: core.DB}
+// NewLedger creates a user asset ledger.
+func NewLedger(db *gorm.DB) *Ledger {
+	return &Ledger{db: db}
 }
 
 // AddAssetTx 在业务事务内增加余额或积分。
-func (l *UserAssetLedger) AddAssetTx(ctx context.Context, tx *gorm.DB, change AssetChange) error {
+func (l *Ledger) AddAssetTx(ctx context.Context, tx *gorm.DB, change Change) error {
 	_, err := l.apply(ctx, tx.WithContext(ctx), change, true)
 	return err
 }
 
 // DeductAssetTx 在业务事务内扣减余额或积分。
-func (l *UserAssetLedger) DeductAssetTx(ctx context.Context, tx *gorm.DB, change AssetChange) error {
+func (l *Ledger) DeductAssetTx(ctx context.Context, tx *gorm.DB, change Change) error {
 	_, err := l.apply(ctx, tx.WithContext(ctx), change, false)
 	return err
 }
 
 // Apply 在独立事务内执行一次资产变动，并处理幂等键重复。
-func (l *UserAssetLedger) Apply(ctx context.Context, change AssetChange, credit bool) (*model.UserAssetLog, error) {
+func (l *Ledger) Apply(ctx context.Context, change Change, credit bool) (*model.UserAssetLog, error) {
 	var result *model.UserAssetLog
 	err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -156,7 +155,7 @@ func (l *UserAssetLedger) Apply(ctx context.Context, change AssetChange, credit 
 	return result, nil
 }
 
-func (l *UserAssetLedger) apply(ctx context.Context, tx *gorm.DB, change AssetChange, credit bool) (*model.UserAssetLog, error) {
+func (l *Ledger) apply(ctx context.Context, tx *gorm.DB, change Change, credit bool) (*model.UserAssetLog, error) {
 	column, insufficient, err := change.assetColumn()
 	if err != nil {
 		return nil, err
@@ -235,7 +234,7 @@ func (l *UserAssetLedger) apply(ctx context.Context, tx *gorm.DB, change AssetCh
 	return &entry, nil
 }
 
-func (l *UserAssetLedger) findByIdempotencyKey(ctx context.Context, key string) (*model.UserAssetLog, error) {
+func (l *Ledger) findByIdempotencyKey(ctx context.Context, key string) (*model.UserAssetLog, error) {
 	var entry model.UserAssetLog
 	err := l.db.WithContext(ctx).Where("idempotency_key = ?", key).First(&entry).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -247,7 +246,7 @@ func (l *UserAssetLedger) findByIdempotencyKey(ctx context.Context, key string) 
 	return &entry, nil
 }
 
-func (c AssetChange) assetColumn() (column string, insufficient error, err error) {
+func (c Change) assetColumn() (column string, insufficient error, err error) {
 	switch c.AssetType {
 	case model.AssetTypePoints:
 		return "points", ErrInsufficientPoints, nil

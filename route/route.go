@@ -125,11 +125,6 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 	channel := adminlogic.NewChannelLogic(core)
 	userAddress := userlogic.NewUserAddressLogic(core)
 	dashboard := adminlogic.NewDashboardLogic(core)
-	payment, err := userlogic.NewPaymentLogic(core)
-	if err != nil {
-		return nil, err
-	}
-	adminPayment := adminlogic.NewPaymentLogic(core)
 	taskLogic := adminlogic.NewTaskLogic(core)
 	checkin := adminlogic.NewCheckinLogic(core)
 	userCheckin := userlogic.NewCheckinLogic(core)
@@ -165,8 +160,8 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 	taskHandler := adminhandler.NewTaskHandler(taskLogic)
 	dashboardHandler := adminhandler.NewDashboardHandler(dashboard)
 	passkeyHandler := adminhandler.NewPasskeyHandler(passkey, core.IPResolver)
-	adminPaymentHandler := adminhandler.NewPaymentHandler(adminPayment)
-	userPaymentHandler := userhandler.NewPaymentHandler(payment, core)
+	adminPaymentHandler := adminhandler.NewPaymentHandler(core.PaymentService)
+	userPaymentHandler := userhandler.NewPaymentHandler(core)
 	checkinHandler := adminhandler.NewCheckinHandler(checkin)
 	userCheckinHandler := userhandler.NewCheckinHandler(userCheckin)
 

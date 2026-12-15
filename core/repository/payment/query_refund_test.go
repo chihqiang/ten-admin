@@ -1,4 +1,4 @@
-package admin
+package payment_test
 
 import (
 	"context"
@@ -12,12 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	commonlogic "chihqiang/ten-admin/logic/common"
+	"chihqiang/ten-admin/core/repository/asset"
+	"chihqiang/ten-admin/core/repository/payment"
 	"chihqiang/ten-admin/model"
-	"chihqiang/ten-admin/svc"
 )
 
-func paymentTestDB(t *testing.T) *gorm.DB {
+func adminPaymentTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := orm.New(orm.Config{Driver: orm.DriverSQLite, Database: fmt.Sprintf("file:admin_payment_%d?mode=memory&cache=shared", time.Now().UnixNano())})
 	require.NoError(t, err)
@@ -26,8 +26,13 @@ func paymentTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func paymentTestService(db *gorm.DB) *PaymentLogic {
-	return NewPaymentLogic(&svc.ServiceContext{DB: db})
+func adminPaymentTestService(t *testing.T, db *gorm.DB) *payment.Service {
+	t.Helper()
+	service, err := payment.NewService(db, payment.Config{
+		TokenSecret: "test-payment-secret-at-least-32-bytes",
+	}, asset.NewLedger(db))
+	require.NoError(t, err)
+	return service
 }
 
 // seedPaidIntent 直接写库准备一笔已完成余额支付的支付单。
@@ -35,7 +40,7 @@ func seedPaidIntent(t *testing.T, db *gorm.DB, bizType string, bizID, amount int
 	t.Helper()
 	intent := model.PaymentIntent{
 		IntentNo: fmt.Sprintf("P-%s-%d", bizType, bizID), BizType: bizType, BizID: bizID,
-		BizNo: fmt.Sprintf("B-%d", bizID), PayerType: commonlogic.PayerTypeUser, PayerID: 7,
+		BizNo: fmt.Sprintf("B-%d", bizID), PayerType: payment.PayerTypeUser, PayerID: 7,
 		Amount: amount, Currency: "CNY", Status: model.PaymentIntentPaid, PaidAmount: amount,
 	}
 	require.NoError(t, db.Create(&intent).Error)
@@ -48,11 +53,11 @@ func seedPaidIntent(t *testing.T, db *gorm.DB, bizType string, bizID, amount int
 }
 
 func TestRecordRefundUpdatesIntent(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(db)
+	db := adminPaymentTestDB(t)
+	service := adminPaymentTestService(t, db)
 	intent := seedPaidIntent(t, db, "test_biz", 2, 100)
 
-	refund, err := service.RecordRefund(context.Background(), PaymentRefundRequest{
+	refund, err := service.RecordRefund(context.Background(), payment.PaymentRefundRequest{
 		IntentID: intent.ID, Amount: 40, Reason: "部分退款", RequestID: "refund-1",
 	})
 	require.NoError(t, err)
@@ -64,7 +69,7 @@ func TestRecordRefundUpdatesIntent(t *testing.T) {
 	assert.EqualValues(t, 40, updated.RefundedAmount)
 
 	// 相同 requestId 是幂等的。
-	again, err := service.RecordRefund(context.Background(), PaymentRefundRequest{
+	again, err := service.RecordRefund(context.Background(), payment.PaymentRefundRequest{
 		IntentID: intent.ID, Amount: 40, Reason: "部分退款", RequestID: "refund-1",
 	})
 	require.NoError(t, err)
@@ -72,15 +77,15 @@ func TestRecordRefundUpdatesIntent(t *testing.T) {
 }
 
 func TestRefundIsIdempotent(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(db)
+	db := adminPaymentTestDB(t)
+	service := adminPaymentTestService(t, db)
 	intent := seedPaidIntent(t, db, "test_biz", 6, 100)
 
-	first, err := service.Refund(context.Background(), PaymentRefundRequest{
+	first, err := service.Refund(context.Background(), payment.PaymentRefundRequest{
 		IntentID: intent.ID, Amount: 40, Reason: "重复退款", RequestID: "refund-repeat",
 	})
 	require.NoError(t, err)
-	second, err := service.Refund(context.Background(), PaymentRefundRequest{
+	second, err := service.Refund(context.Background(), payment.PaymentRefundRequest{
 		IntentID: intent.ID, Amount: 40, Reason: "重复退款", RequestID: "refund-repeat",
 	})
 	require.NoError(t, err)
@@ -88,26 +93,26 @@ func TestRefundIsIdempotent(t *testing.T) {
 }
 
 func TestRefundRejectsOverAmount(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(db)
+	db := adminPaymentTestDB(t)
+	service := adminPaymentTestService(t, db)
 	intent := seedPaidIntent(t, db, "test_biz", 7, 100)
 
-	_, err := service.Refund(context.Background(), PaymentRefundRequest{
+	_, err := service.Refund(context.Background(), payment.PaymentRefundRequest{
 		IntentID: intent.ID, Amount: 101, Reason: "超额退款", RequestID: "refund-over",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInvalidAmount)
+	assert.ErrorIs(t, err, payment.ErrInvalidAmount)
 
-	_, err = service.Refund(context.Background(), PaymentRefundRequest{
+	_, err = service.Refund(context.Background(), payment.PaymentRefundRequest{
 		IntentID: intent.ID, Amount: 10, Reason: "缺少请求号",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInvalidBiz)
+	assert.ErrorIs(t, err, payment.ErrInvalidBiz)
 }
 
 // TestRefundConcurrentKeepsAggregateConsistent 验证并发退款不会丢失更新：
 // 无论有多少笔成功，退款记录之和必须等于支付意图的累计退款额，且不超过应收金额。
 func TestRefundConcurrentKeepsAggregateConsistent(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(db)
+	db := adminPaymentTestDB(t)
+	service := adminPaymentTestService(t, db)
 	intent := seedPaidIntent(t, db, "race_biz", 21, 100)
 
 	const workers = 10
@@ -117,7 +122,7 @@ func TestRefundConcurrentKeepsAggregateConsistent(t *testing.T) {
 		go func(index int) {
 			defer wg.Done()
 			// SQLite 并发写可能返回 busy，这里只关心成功的那些是否保持一致。
-			_, _ = service.RecordRefund(context.Background(), PaymentRefundRequest{
+			_, _ = service.RecordRefund(context.Background(), payment.PaymentRefundRequest{
 				IntentID: intent.ID, Amount: 10, Reason: "并发退款",
 				RequestID: fmt.Sprintf("race-%d", index),
 			})
@@ -138,25 +143,25 @@ func TestRefundConcurrentKeepsAggregateConsistent(t *testing.T) {
 }
 
 func TestPaymentAdminQueries(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(db)
+	db := adminPaymentTestDB(t)
+	service := adminPaymentTestService(t, db)
 	intent := seedPaidIntent(t, db, "query_biz", 11, 100)
-	_, err := service.Refund(context.Background(), PaymentRefundRequest{
+	_, err := service.Refund(context.Background(), payment.PaymentRefundRequest{
 		IntentID: intent.ID, Amount: 10, Reason: "查询退款", RequestID: "refund-query",
 	})
 	require.NoError(t, err)
 
-	intents, err := service.ListIntents(context.Background(), AdminQuery{BizType: "query_biz"})
+	intents, err := service.ListIntents(context.Background(), payment.AdminQuery{BizType: "query_biz"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, intents.Total)
 
-	transactions, err := service.ListTransactions(context.Background(), AdminQuery{BizType: "query_biz"})
+	transactions, err := service.ListTransactions(context.Background(), payment.AdminQuery{BizType: "query_biz"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, transactions.Total)
 	require.Len(t, transactions.List, 1)
 	assert.Equal(t, "query_biz", transactions.List[0].BizType)
 
-	refunds, err := service.ListRefunds(context.Background(), AdminQuery{BizType: "query_biz"})
+	refunds, err := service.ListRefunds(context.Background(), payment.AdminQuery{BizType: "query_biz"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, refunds.Total)
 
@@ -167,5 +172,5 @@ func TestPaymentAdminQueries(t *testing.T) {
 	assert.Len(t, detail.Refunds, 1)
 
 	_, err = service.IntentDetail(context.Background(), 999999)
-	assert.ErrorIs(t, err, commonlogic.ErrIntentNotFound)
+	assert.ErrorIs(t, err, payment.ErrIntentNotFound)
 }

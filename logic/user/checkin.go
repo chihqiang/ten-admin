@@ -12,7 +12,7 @@ import (
 	"github.com/chihqiang/ten-go/rest"
 	"gorm.io/gorm"
 
-	commonlogic "chihqiang/ten-admin/logic/common"
+	"chihqiang/ten-admin/core/repository/asset"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
@@ -102,7 +102,7 @@ func (l *CheckinLogic) CheckIn(ctx context.Context, userID int64, username strin
 			return fmt.Errorf("checkin: 更新签到统计失败: %w", err)
 		}
 		if l.rewardPoints > 0 && l.assets != nil {
-			if err := l.assets.AddAssetTx(ctx, tx, commonlogic.AssetChange{
+			if err := l.assets.AddAssetTx(ctx, tx, asset.Change{
 				UserID: userID, AssetType: model.AssetTypePoints, Amount: int64(l.rewardPoints),
 				Reason: "每日签到", BizType: "checkin", BizID: fmt.Sprintf("%d", recordID),
 				OperatorType: model.OperatorTypeUser, OperatorID: userID,

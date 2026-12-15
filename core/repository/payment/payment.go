@@ -1,4 +1,4 @@
-package user
+package payment
 
 import (
 	"context"
@@ -7,22 +7,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
 	"github.com/chihqiang/ten-go/core/cast"
-	"github.com/chihqiang/ten-go/rest"
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/crypt"
-	commonlogic "chihqiang/ten-admin/logic/common"
+	"chihqiang/ten-admin/core/repository/asset"
 	"chihqiang/ten-admin/model"
-	"chihqiang/ten-admin/svc"
 )
-
-// ErrPaymentServiceUnavailable 表示支付所需的资产服务未初始化。
-var ErrPaymentServiceUnavailable = rest.NewStatusError(http.StatusServiceUnavailable, "支付服务暂不可用")
 
 // PaymentIntentRequest 是创建支付意图的入参。
 type PaymentIntentRequest struct {
@@ -73,19 +67,34 @@ type paymentTokenClaims struct {
 	Amount   int64  `json:"amt"`
 }
 
-// PaymentLogic 是 C 端公开支付与余额支付服务。
-type PaymentLogic struct {
+// Service implements payment creation, processing, queries, and refunds.
+type Service struct {
 	db        *gorm.DB
 	codec     *crypt.TokenCodec[paymentTokenClaims]
+	assets    *asset.Ledger
 	now       func() time.Time
 	tokenTTL  time.Duration
 	intentTTL time.Duration
-	assets    *UserAssetLogic
 }
 
-// NewPaymentLogic 创建用户支付逻辑。
-func NewPaymentLogic(core *svc.ServiceContext) (*PaymentLogic, error) {
-	cfg := core.Config.Payment
+// Config contains payment behavior and rate-limit settings.
+type Config struct {
+	// TokenSecret 是支付 token 的独立加密密钥。
+	TokenSecret string `json:",default=dev-payment-token-secret-change-me"`
+	// TokenTTL 是公开支付 token 的有效期。
+	TokenTTL time.Duration `json:",default=30m"`
+	// IntentTTL 是支付意图的有效期。
+	IntentTTL time.Duration `json:",default=30m"`
+	// PublicRateLimit 是公开支付查询每分钟每 IP 的请求上限。
+	PublicRateLimit int `json:",default=30"`
+	// PayRateLimit 是余额支付每分钟每用户的上限。
+	PayRateLimit int `json:",default=5"`
+	// RateWindow 是支付限流窗口。
+	RateWindow time.Duration `json:",default=1m"`
+}
+
+// NewService creates a payment service for all payment operations.
+func NewService(db *gorm.DB, cfg Config, assets *asset.Ledger) (*Service, error) {
 	codec, err := crypt.NewTokenCodec[paymentTokenClaims](cfg.TokenSecret)
 	if err != nil {
 		return nil, err
@@ -98,22 +107,22 @@ func NewPaymentLogic(core *svc.ServiceContext) (*PaymentLogic, error) {
 	if intentTTL <= 0 {
 		intentTTL = 30 * time.Minute
 	}
-	return &PaymentLogic{
-		db: core.DB, codec: codec, assets: NewUserAssetLogic(core), now: time.Now,
+	return &Service{
+		db: db, codec: codec, assets: assets, now: time.Now,
 		tokenTTL: tokenTTL, intentTTL: intentTTL,
 	}, nil
 }
 
 // CreateIntent 创建支付意图并签发一次性支付 token。
-func (s *PaymentLogic) CreateIntent(ctx context.Context, req PaymentIntentRequest) (*CreatedPayment, error) {
+func (s *Service) CreateIntent(ctx context.Context, req PaymentIntentRequest) (*CreatedPayment, error) {
 	if strings.TrimSpace(req.BizType) == "" || req.BizID <= 0 || req.PayerID <= 0 {
-		return nil, commonlogic.ErrInvalidBiz
+		return nil, ErrInvalidBiz
 	}
-	if req.PayerType != commonlogic.PayerTypeUser && req.PayerType != commonlogic.PayerTypeAccount {
-		return nil, commonlogic.ErrInvalidBiz
+	if req.PayerType != PayerTypeUser && req.PayerType != PayerTypeAccount {
+		return nil, ErrInvalidBiz
 	}
 	if req.Amount <= 0 {
-		return nil, commonlogic.ErrInvalidAmount
+		return nil, ErrInvalidAmount
 	}
 	currency := strings.TrimSpace(req.Currency)
 	if currency == "" {
@@ -137,7 +146,7 @@ func (s *PaymentLogic) CreateIntent(ctx context.Context, req PaymentIntentReques
 			if err == nil {
 				// 幂等键必须对应同一组参数；参数变化时不能静默复用旧金额。
 				if existing.Amount != req.Amount || existing.Currency != currency {
-					return commonlogic.ErrIdempotencyConflict
+					return ErrIdempotencyConflict
 				}
 				// 只有仍可支付的意图才复用；过期/关闭/已支付时释放幂等键，重新创建。
 				if (existing.Status == model.PaymentIntentPending || existing.Status == model.PaymentIntentPaying) &&
@@ -163,7 +172,7 @@ func (s *PaymentLogic) CreateIntent(ctx context.Context, req PaymentIntentReques
 			// 复用前必须确认金额、币种和付款人一致，避免改价后仍按旧金额收款。
 			if existing.Amount != req.Amount || existing.Currency != currency ||
 				existing.PayerType != req.PayerType || existing.PayerID != req.PayerID {
-				return commonlogic.ErrIntentConflict
+				return ErrIntentConflict
 			}
 			created = &existing
 			return nil
@@ -214,11 +223,11 @@ func (s *PaymentLogic) CreateIntent(ctx context.Context, req PaymentIntentReques
 }
 
 // PublicByToken 解密 token 并返回脱敏支付信息。
-func (s *PaymentLogic) PublicByToken(ctx context.Context, token string) (*PublicIntent, error) {
+func (s *Service) PublicByToken(ctx context.Context, token string) (*PublicIntent, error) {
 	claims, err := s.codec.Decode(strings.TrimSpace(token), s.now())
 	expiredToken := errors.Is(err, crypt.ErrTokenExpired)
 	if err != nil && !expiredToken {
-		return nil, commonlogic.ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 	intentID, bizType := claims.IntentID, claims.BizType
 	bizID, payerID, amount := claims.BizID, claims.PayerID, claims.Amount
@@ -227,24 +236,24 @@ func (s *PaymentLogic) PublicByToken(ctx context.Context, token string) (*Public
 	if err := s.db.WithContext(ctx).Where("token_hash = ?", tokenHash).
 		First(&record).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, commonlogic.ErrInvalidToken
+			return nil, ErrInvalidToken
 		}
 		return nil, fmt.Errorf("payment: 查询支付 token 失败: %w", err)
 	}
 	var intent model.PaymentIntent
 	if err := s.db.WithContext(ctx).First(&intent, intentID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, commonlogic.ErrIntentNotFound
+			return nil, ErrIntentNotFound
 		}
 		return nil, fmt.Errorf("payment: 查询支付意图失败: %w", err)
 	}
 	if record.IntentID != intent.ID || intent.BizType != bizType || intent.BizID != bizID ||
 		intent.PayerID != payerID || intent.Amount != amount {
-		return nil, commonlogic.ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 	// used token 只允许查看已完成的支付结果，不能继续支付。
 	if record.UsedAt != nil && (intent.Status == model.PaymentIntentPending || intent.Status == model.PaymentIntentPaying) {
-		return nil, commonlogic.ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 	if expiredToken || (intent.ExpiresAt != nil && s.now().After(*intent.ExpiresAt) &&
 		(intent.Status == model.PaymentIntentPending || intent.Status == model.PaymentIntentPaying)) {
@@ -262,7 +271,7 @@ func (s *PaymentLogic) PublicByToken(ctx context.Context, token string) (*Public
 }
 
 // recordEventTx 在事务内写入支付审计事件。
-func (s *PaymentLogic) recordEventTx(ctx context.Context, tx *gorm.DB, intentID int64, event string, actorType int8, actorID int64, message string) error {
+func (s *Service) recordEventTx(ctx context.Context, tx *gorm.DB, intentID int64, event string, actorType int8, actorID int64, message string) error {
 	if intentID <= 0 {
 		return nil
 	}
@@ -273,12 +282,12 @@ func (s *PaymentLogic) recordEventTx(ctx context.Context, tx *gorm.DB, intentID 
 }
 
 // recordEvent 写入支付审计事件，审计失败不影响主流程。
-func (s *PaymentLogic) recordEvent(ctx context.Context, intentID int64, event string, actorType int8, actorID int64, message string) {
+func (s *Service) recordEvent(ctx context.Context, intentID int64, event string, actorType int8, actorID int64, message string) {
 	_ = s.recordEventTx(ctx, s.db.WithContext(ctx), intentID, event, actorType, actorID, message)
 }
 
 // markExpired 在读取到过期支付意图时就地同步状态，不依赖定时任务。
-func (s *PaymentLogic) markExpired(ctx context.Context, intent *model.PaymentIntent) {
+func (s *Service) markExpired(ctx context.Context, intent *model.PaymentIntent) {
 	if intent == nil || intent.Status != model.PaymentIntentPending && intent.Status != model.PaymentIntentPaying {
 		return
 	}
@@ -290,7 +299,7 @@ func (s *PaymentLogic) markExpired(ctx context.Context, intent *model.PaymentInt
 }
 
 // issueToken 生成加密 token 并保存 hash。
-func (s *PaymentLogic) issueToken(ctx context.Context, intent *model.PaymentIntent, ttl time.Duration) (string, error) {
+func (s *Service) issueToken(ctx context.Context, intent *model.PaymentIntent, ttl time.Duration) (string, error) {
 	expires := s.now().Add(ttl)
 	token, err := s.codec.Encode(paymentTokenClaims{
 		IntentID: intent.ID, BizType: intent.BizType, BizID: intent.BizID,
@@ -309,7 +318,7 @@ func (s *PaymentLogic) issueToken(ctx context.Context, intent *model.PaymentInte
 }
 
 // CloseByBiz 关闭业务单的待支付意图。
-func (s *PaymentLogic) CloseByBiz(ctx context.Context, bizType string, bizID int64) error {
+func (s *Service) CloseByBiz(ctx context.Context, bizType string, bizID int64) error {
 	if bizType == "" || bizID <= 0 {
 		return nil
 	}
@@ -334,7 +343,7 @@ func (s *PaymentLogic) CloseByBiz(ctx context.Context, bizType string, bizID int
 
 // MarkPaidByBiz 把业务单对应的待支付意图标记为已支付。
 // 渠道上报金额必须与意图应收金额一致，避免回调金额把汇总写乱。
-func (s *PaymentLogic) MarkPaidByBiz(ctx context.Context, bizType string, bizID, amount int64) error {
+func (s *Service) MarkPaidByBiz(ctx context.Context, bizType string, bizID, amount int64) error {
 	if bizType == "" || bizID <= 0 || amount <= 0 {
 		return nil
 	}
@@ -360,7 +369,7 @@ func (s *PaymentLogic) MarkPaidByBiz(ctx context.Context, bizType string, bizID,
 		return fmt.Errorf("payment: 查询支付意图失败: %w", err)
 	}
 	if exists > 0 {
-		return commonlogic.ErrInvalidAmount
+		return ErrInvalidAmount
 	}
 	return nil
 }
@@ -369,43 +378,43 @@ func (s *PaymentLogic) MarkPaidByBiz(ctx context.Context, bizType string, bizID,
 //
 // 占用 token、扣款、交易落库与意图状态更新在同一个事务内完成：任一步失败或
 // 进程崩溃都会整体回滚，不会留下「token 已用但意图仍 pending」的卡单状态。
-func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int64) (*model.PaymentIntent, error) {
+func (s *Service) PayBalance(ctx context.Context, token string, userID int64) (*model.PaymentIntent, error) {
 	claims, err := s.codec.Decode(strings.TrimSpace(token), s.now())
 	if err != nil {
 		if errors.Is(err, crypt.ErrTokenExpired) {
-			return nil, commonlogic.ErrTokenExpired
+			return nil, ErrTokenExpired
 		}
-		return nil, commonlogic.ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 	intentID, bizType := claims.IntentID, claims.BizType
 	bizID, payerID, amount := claims.BizID, claims.PayerID, claims.Amount
 	var tokenRecord model.PaymentToken
 	if err := s.db.WithContext(ctx).Where("token_hash = ? AND used_at IS NULL", fmt.Sprintf("%x", sha256.Sum256([]byte(token)))).First(&tokenRecord).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, commonlogic.ErrInvalidToken
+			return nil, ErrInvalidToken
 		}
 		return nil, fmt.Errorf("payment: 查询支付 token 失败: %w", err)
 	}
 	var intent model.PaymentIntent
 	if err := s.db.WithContext(ctx).First(&intent, intentID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, commonlogic.ErrIntentNotFound
+			return nil, ErrIntentNotFound
 		}
 		return nil, fmt.Errorf("payment: 查询支付意图失败: %w", err)
 	}
 	if intent.BizType != bizType || intent.BizID != bizID ||
 		intent.PayerID != payerID || intent.Amount != amount {
-		return nil, commonlogic.ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 	if intent.PayerID != userID {
-		return nil, commonlogic.ErrIntentNotPayable
+		return nil, ErrIntentNotPayable
 	}
 	if intent.Status != model.PaymentIntentPending && intent.Status != model.PaymentIntentPaying {
-		return nil, commonlogic.ErrIntentNotPayable
+		return nil, ErrIntentNotPayable
 	}
 	if intent.ExpiresAt != nil && s.now().After(*intent.ExpiresAt) {
 		s.markExpired(ctx, &intent)
-		return nil, commonlogic.ErrTokenExpired
+		return nil, ErrTokenExpired
 	}
 	if s.assets == nil {
 		// 资产服务缺失时不能「跳过扣款但仍标记已支付」。
@@ -425,9 +434,9 @@ func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int6
 			return fmt.Errorf("payment: 占用支付 token 失败: %w", claimed.Error)
 		}
 		if claimed.RowsAffected == 0 {
-			return commonlogic.ErrInvalidToken
+			return ErrInvalidToken
 		}
-		if err := s.assets.DeductAssetTx(ctx, tx, commonlogic.AssetChange{
+		if err := s.assets.DeductAssetTx(ctx, tx, asset.Change{
 			UserID: userID, AssetType: model.AssetTypeBalance, Amount: intent.Amount,
 			Reason: "余额支付", BizType: intent.BizType, BizID: fmt.Sprintf("%d", intent.BizID),
 			OperatorType: model.OperatorTypeUser, OperatorID: userID,
@@ -451,7 +460,7 @@ func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int6
 			return fmt.Errorf("payment: 更新支付意图失败: %w", updated.Error)
 		}
 		if updated.RowsAffected == 0 {
-			return commonlogic.ErrIntentNotPayable
+			return ErrIntentNotPayable
 		}
 		return nil
 	}); err != nil {
@@ -465,12 +474,12 @@ func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int6
 }
 
 // FindIntentByBiz 返回业务单对应的支付意图，优先返回最近一条。
-func (s *PaymentLogic) FindIntentByBiz(ctx context.Context, bizType string, bizID int64) (*model.PaymentIntent, error) {
+func (s *Service) FindIntentByBiz(ctx context.Context, bizType string, bizID int64) (*model.PaymentIntent, error) {
 	var intent model.PaymentIntent
 	if err := s.db.WithContext(ctx).Where("biz_type = ? AND biz_id = ?", bizType, bizID).
 		Order("id DESC").First(&intent).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, commonlogic.ErrIntentNotFound
+			return nil, ErrIntentNotFound
 		}
 		return nil, fmt.Errorf("payment: 查询支付意图失败: %w", err)
 	}

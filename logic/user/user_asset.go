@@ -7,7 +7,7 @@ import (
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/httpx"
-	commonlogic "chihqiang/ten-admin/logic/common"
+	"chihqiang/ten-admin/core/repository/asset"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
@@ -22,31 +22,35 @@ type ListAssetLogsQuery struct {
 // UserAssetLogic 负责 C 端用户资产变更与流水查询。
 type UserAssetLogic struct {
 	db     *gorm.DB
-	ledger *commonlogic.UserAssetLedger
+	ledger *asset.Ledger
 }
 
 // NewUserAssetLogic 创建用户资产逻辑。
 func NewUserAssetLogic(core *svc.ServiceContext) *UserAssetLogic {
-	return &UserAssetLogic{db: core.DB, ledger: commonlogic.NewUserAssetLedger(core)}
+	ledger := core.AssetLedger
+	if ledger == nil {
+		ledger = asset.NewLedger(core.DB)
+	}
+	return &UserAssetLogic{db: core.DB, ledger: ledger}
 }
 
 // AddAsset 在独立事务内增加用户余额或积分。
-func (l *UserAssetLogic) AddAsset(ctx context.Context, change commonlogic.AssetChange) (*model.UserAssetLog, error) {
+func (l *UserAssetLogic) AddAsset(ctx context.Context, change asset.Change) (*model.UserAssetLog, error) {
 	return l.ledger.Apply(ctx, change, true)
 }
 
 // DeductAsset 在独立事务内扣减用户余额或积分。
-func (l *UserAssetLogic) DeductAsset(ctx context.Context, change commonlogic.AssetChange) (*model.UserAssetLog, error) {
+func (l *UserAssetLogic) DeductAsset(ctx context.Context, change asset.Change) (*model.UserAssetLog, error) {
 	return l.ledger.Apply(ctx, change, false)
 }
 
 // AddAssetTx 在业务事务内增加余额或积分。
-func (l *UserAssetLogic) AddAssetTx(ctx context.Context, tx *gorm.DB, change commonlogic.AssetChange) error {
+func (l *UserAssetLogic) AddAssetTx(ctx context.Context, tx *gorm.DB, change asset.Change) error {
 	return l.ledger.AddAssetTx(ctx, tx, change)
 }
 
 // DeductAssetTx 在业务事务内扣减余额或积分。
-func (l *UserAssetLogic) DeductAssetTx(ctx context.Context, tx *gorm.DB, change commonlogic.AssetChange) error {
+func (l *UserAssetLogic) DeductAssetTx(ctx context.Context, tx *gorm.DB, change asset.Change) error {
 	return l.ledger.DeductAssetTx(ctx, tx, change)
 }
 

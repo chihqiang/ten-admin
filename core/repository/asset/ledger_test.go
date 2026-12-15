@@ -1,18 +1,33 @@
-package common
+package asset
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
+	"github.com/chihqiang/ten-go/core/orm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/model"
-	"chihqiang/ten-admin/svc"
 )
 
+func newAssetTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := orm.New(orm.Config{
+		Driver:   orm.DriverSQLite,
+		Database: fmt.Sprintf("file:asset_%d?mode=memory&cache=shared", time.Now().UnixNano()),
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserAssetLog{}))
+	t.Cleanup(func() { _ = orm.Close(db) })
+	return db
+}
+
 func TestAssetChangeValidation(t *testing.T) {
-	base := AssetChange{
+	base := Change{
 		UserID: 1, AssetType: model.AssetTypePoints, Amount: 10,
 		Reason: "测试", OperatorType: model.OperatorTypeUser, OperatorID: 1,
 	}
@@ -46,18 +61,18 @@ func TestAssetChangeValidation(t *testing.T) {
 }
 
 func TestAssetLedgerTxSupportsBalanceAndPoints(t *testing.T) {
-	database := newTestDB(t)
+	database := newAssetTestDB(t)
 	ctx := context.Background()
-	ledger := NewUserAssetLedger(&svc.ServiceContext{DB: database})
+	ledger := NewLedger(database)
 	user := model.User{Username: "asset-core", Password: "x", Status: model.StatusEnabled}
 	require.NoError(t, database.Create(&user).Error)
 
-	require.NoError(t, ledger.AddAssetTx(ctx, database, AssetChange{
+	require.NoError(t, ledger.AddAssetTx(ctx, database, Change{
 		UserID: user.ID, AssetType: model.AssetTypeBalance, Amount: 500,
 		Reason: "测试充值", BizType: "test", BizID: "order-1",
 		IdempotencyKey: "asset-balance-1",
 	}))
-	require.NoError(t, ledger.AddAssetTx(ctx, database, AssetChange{
+	require.NoError(t, ledger.AddAssetTx(ctx, database, Change{
 		UserID: user.ID, AssetType: model.AssetTypePoints, Amount: 20,
 		Reason: "测试送积分", BizType: "test", BizID: "order-1",
 		IdempotencyKey: "asset-points-1",
@@ -67,7 +82,7 @@ func TestAssetLedgerTxSupportsBalanceAndPoints(t *testing.T) {
 	assert.EqualValues(t, 500, user.Balance)
 	assert.EqualValues(t, 20, user.Points)
 
-	require.NoError(t, ledger.DeductAssetTx(ctx, database, AssetChange{
+	require.NoError(t, ledger.DeductAssetTx(ctx, database, Change{
 		UserID: user.ID, AssetType: model.AssetTypeBalance, Amount: 200,
 		Reason: "测试扣款", BizType: "test", BizID: "order-1",
 		IdempotencyKey: "asset-balance-2",
@@ -75,7 +90,7 @@ func TestAssetLedgerTxSupportsBalanceAndPoints(t *testing.T) {
 	require.NoError(t, database.First(&user, user.ID).Error)
 	assert.EqualValues(t, 300, user.Balance)
 
-	err := ledger.DeductAssetTx(ctx, database, AssetChange{
+	err := ledger.DeductAssetTx(ctx, database, Change{
 		UserID: user.ID, AssetType: model.AssetTypeBalance, Amount: 9999,
 		Reason: "余额不足",
 	})

@@ -1,4 +1,4 @@
-package user
+package payment_test
 
 import (
 	"context"
@@ -13,12 +13,13 @@ import (
 
 	"chihqiang/ten-admin/config"
 	"chihqiang/ten-admin/core/crypt"
-	commonlogic "chihqiang/ten-admin/logic/common"
+	"chihqiang/ten-admin/core/repository/asset"
+	"chihqiang/ten-admin/core/repository/payment"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
 
-func paymentTestDB(t *testing.T) *gorm.DB {
+func userPaymentTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := orm.New(orm.Config{Driver: orm.DriverSQLite, Database: fmt.Sprintf("file:payment_%d?mode=memory&cache=shared", time.Now().UnixNano())})
 	require.NoError(t, err)
@@ -31,20 +32,20 @@ func paymentTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func paymentTestCore(t *testing.T, db *gorm.DB) *svc.ServiceContext {
+func userPaymentTestCore(t *testing.T, db *gorm.DB) *svc.ServiceContext {
 	t.Helper()
-	return &svc.ServiceContext{DB: db, Config: config.Config{Payment: config.Payment{
+	return &svc.ServiceContext{DB: db, Config: config.Config{Payment: payment.Config{
 		TokenSecret: "test-payment-secret-at-least-32-bytes",
 	}}}
 }
 
-func paymentTestService(t *testing.T, db *gorm.DB) *PaymentLogic {
+func userPaymentTestService(t *testing.T, db *gorm.DB) *payment.Service {
 	t.Helper()
-	core := paymentTestCore(t, db)
-	service, err := NewPaymentLogic(core)
+	core := userPaymentTestCore(t, db)
+	service, err := payment.NewService(core.DB, payment.Config{
+		TokenSecret: core.Config.Payment.TokenSecret,
+	}, userPaymentTestAssets(db))
 	require.NoError(t, err)
-	// 余额支付依赖资产账本，测试中使用真实实现并预置付款人余额。
-	service.assets = NewUserAssetLogic(core)
 	require.NoError(t, db.Create(&model.User{
 		ID: 7, Username: "payer", Password: "not-used",
 		Status: model.StatusEnabled, Balance: 100000,
@@ -52,12 +53,23 @@ func paymentTestService(t *testing.T, db *gorm.DB) *PaymentLogic {
 	return service
 }
 
+func userPaymentTestAssets(db *gorm.DB) *asset.Ledger {
+	return asset.NewLedger(db)
+}
+
 func TestTokenCodec(t *testing.T) {
-	codec, err := crypt.NewTokenCodec[paymentTokenClaims]("test-payment-secret-at-least-32-bytes")
+	type testClaims struct {
+		IntentID int64  `json:"iid"`
+		BizType  string `json:"bt"`
+		BizID    int64  `json:"bid"`
+		PayerID  int64  `json:"pid"`
+		Amount   int64  `json:"amt"`
+	}
+	codec, err := crypt.NewTokenCodec[testClaims]("test-payment-secret-at-least-32-bytes")
 	require.NoError(t, err)
 
 	expires := time.Now().Add(10 * time.Minute)
-	token, err := codec.Encode(paymentTokenClaims{
+	token, err := codec.Encode(testClaims{
 		IntentID: 1, BizType: "order", BizID: 2, PayerID: 3, Amount: 100,
 	}, expires)
 	require.NoError(t, err)
@@ -75,10 +87,10 @@ func TestTokenCodec(t *testing.T) {
 }
 
 func TestCreateAndReadPublicIntent(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(t, db)
+	db := userPaymentTestDB(t)
+	service := userPaymentTestService(t, db)
 
-	created, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
+	created, err := service.CreateIntent(context.Background(), payment.PaymentIntentRequest{
 		BizType: "order", BizID: 10, BizTitle: "业务订单",
 		PayerType: 1, PayerID: 20, Amount: 9900,
 		Subject: "业务订单支付", ClientToken: "order-10",
@@ -93,7 +105,7 @@ func TestCreateAndReadPublicIntent(t *testing.T) {
 	assert.EqualValues(t, 9900, public.Amount)
 
 	// 相同幂等键复用支付意图，但签发新 token。
-	again, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
+	again, err := service.CreateIntent(context.Background(), payment.PaymentIntentRequest{
 		BizType: "order", BizID: 10, PayerType: 1, PayerID: 20, Amount: 9900, ClientToken: "order-10",
 	})
 	require.NoError(t, err)
@@ -107,12 +119,12 @@ func TestCreateAndReadPublicIntent(t *testing.T) {
 }
 
 func TestPayBalanceMarksIntentPaid(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(t, db)
+	db := userPaymentTestDB(t)
+	service := userPaymentTestService(t, db)
 
-	created, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
+	created, err := service.CreateIntent(context.Background(), payment.PaymentIntentRequest{
 		BizType: "test_biz", BizID: 1, BizNo: "B-1",
-		PayerType: commonlogic.PayerTypeUser, PayerID: 7, Amount: 100,
+		PayerType: payment.PayerTypeUser, PayerID: 7, Amount: 100,
 	})
 	require.NoError(t, err)
 
@@ -127,15 +139,15 @@ func TestPayBalanceMarksIntentPaid(t *testing.T) {
 
 	// token 只能使用一次。
 	_, err = service.PayBalance(context.Background(), created.Token, 7)
-	assert.ErrorIs(t, err, commonlogic.ErrInvalidToken)
+	assert.ErrorIs(t, err, payment.ErrInvalidToken)
 }
 
 func TestCloseByBizRejectsToken(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(t, db)
-	created, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
+	db := userPaymentTestDB(t)
+	service := userPaymentTestService(t, db)
+	created, err := service.CreateIntent(context.Background(), payment.PaymentIntentRequest{
 		BizType: "order", BizID: 99, BizNo: "M-99",
-		PayerType: commonlogic.PayerTypeUser, PayerID: 7, Amount: 100,
+		PayerType: payment.PayerTypeUser, PayerID: 7, Amount: 100,
 	})
 	require.NoError(t, err)
 	require.NoError(t, service.CloseByBiz(context.Background(), "order", 99))
@@ -143,19 +155,20 @@ func TestCloseByBizRejectsToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.PaymentIntentClosed, public.Status)
 	_, err = service.PayBalance(context.Background(), created.Token, 7)
-	assert.ErrorIs(t, err, commonlogic.ErrIntentNotPayable)
+	assert.ErrorIs(t, err, payment.ErrIntentNotPayable)
 }
 
 func TestExpiredTokenShowsExpiredStatus(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(t, db)
-	created, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
+	db := userPaymentTestDB(t)
+	service := userPaymentTestService(t, db)
+	created, err := service.CreateIntent(context.Background(), payment.PaymentIntentRequest{
 		BizType: "test_biz", BizID: 8, BizNo: "B-8",
-		PayerType: commonlogic.PayerTypeUser, PayerID: 7, Amount: 100,
+		PayerType: payment.PayerTypeUser, PayerID: 7, Amount: 100,
 	})
 	require.NoError(t, err)
 
-	service.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	require.NoError(t, db.Model(&model.PaymentIntent{}).Where("id = ?", created.Intent.ID).
+		Update("expires_at", time.Now().Add(-time.Minute)).Error)
 	public, err := service.PublicByToken(context.Background(), created.Token)
 	require.NoError(t, err)
 	assert.Equal(t, model.PaymentIntentExpired, public.Status)
@@ -165,19 +178,19 @@ func TestExpiredTokenShowsExpiredStatus(t *testing.T) {
 }
 
 func TestExpiredIntentIsRecreated(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(t, db)
-	first, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
+	db := userPaymentTestDB(t)
+	service := userPaymentTestService(t, db)
+	first, err := service.CreateIntent(context.Background(), payment.PaymentIntentRequest{
 		BizType: "test_biz", BizID: 9, BizNo: "B-9", ClientToken: "order-9",
-		PayerType: commonlogic.PayerTypeUser, PayerID: 7, Amount: 100,
+		PayerType: payment.PayerTypeUser, PayerID: 7, Amount: 100,
 	})
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&model.PaymentIntent{}).Where("id = ?", first.Intent.ID).
 		Update("expires_at", time.Now().Add(-time.Minute)).Error)
 
-	second, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
+	second, err := service.CreateIntent(context.Background(), payment.PaymentIntentRequest{
 		BizType: "test_biz", BizID: 9, BizNo: "B-9", ClientToken: "order-9",
-		PayerType: commonlogic.PayerTypeUser, PayerID: 7, Amount: 100,
+		PayerType: payment.PayerTypeUser, PayerID: 7, Amount: 100,
 	})
 	require.NoError(t, err)
 	assert.NotEqual(t, first.Intent.ID, second.Intent.ID)
@@ -189,20 +202,21 @@ func TestExpiredIntentIsRecreated(t *testing.T) {
 
 // TestPayBalanceWithAssetsNilFails 验证资产服务缺失时拒绝支付且不标记成功。
 func TestPayBalanceWithAssetsNilFails(t *testing.T) {
-	db := paymentTestDB(t)
-	core := paymentTestCore(t, db)
-	service, err := NewPaymentLogic(core)
+	db := userPaymentTestDB(t)
+	core := userPaymentTestCore(t, db)
+	service, err := payment.NewService(core.DB, payment.Config{
+		TokenSecret: core.Config.Payment.TokenSecret,
+	}, nil)
 	require.NoError(t, err)
-	service.assets = nil
 
-	created, err := service.CreateIntent(context.Background(), PaymentIntentRequest{
-		BizType: "test_biz", BizID: 1, PayerType: commonlogic.PayerTypeUser,
+	created, err := service.CreateIntent(context.Background(), payment.PaymentIntentRequest{
+		BizType: "test_biz", BizID: 1, PayerType: payment.PayerTypeUser,
 		PayerID: 7, Amount: 100,
 	})
 	require.NoError(t, err)
 
 	_, err = service.PayBalance(context.Background(), created.Token, 7)
-	require.ErrorIs(t, err, ErrPaymentServiceUnavailable)
+	require.ErrorIs(t, err, payment.ErrPaymentServiceUnavailable)
 
 	var intent model.PaymentIntent
 	require.NoError(t, db.First(&intent, created.Intent.ID).Error)
@@ -211,18 +225,18 @@ func TestPayBalanceWithAssetsNilFails(t *testing.T) {
 
 // TestCreateIntentIdempotencyScopedByPayer 验证不同付款人可使用相同幂等键。
 func TestCreateIntentIdempotencyScopedByPayer(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(t, db)
+	db := userPaymentTestDB(t)
+	service := userPaymentTestService(t, db)
 	ctx := context.Background()
 
-	first, err := service.CreateIntent(ctx, PaymentIntentRequest{
-		BizType: "order", BizID: 1, PayerType: commonlogic.PayerTypeUser,
+	first, err := service.CreateIntent(ctx, payment.PaymentIntentRequest{
+		BizType: "order", BizID: 1, PayerType: payment.PayerTypeUser,
 		PayerID: 7, Amount: 100, ClientToken: "shared-key",
 	})
 	require.NoError(t, err)
 
-	second, err := service.CreateIntent(ctx, PaymentIntentRequest{
-		BizType: "order", BizID: 2, PayerType: commonlogic.PayerTypeUser,
+	second, err := service.CreateIntent(ctx, payment.PaymentIntentRequest{
+		BizType: "order", BizID: 2, PayerType: payment.PayerTypeUser,
 		PayerID: 8, Amount: 100, ClientToken: "shared-key",
 	})
 	require.NoError(t, err)
@@ -232,54 +246,54 @@ func TestCreateIntentIdempotencyScopedByPayer(t *testing.T) {
 
 // TestCreateIntentRejectsMismatchedReuse 验证复用意图或幂等键时校验参数一致性。
 func TestCreateIntentRejectsMismatchedReuse(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(t, db)
+	db := userPaymentTestDB(t)
+	service := userPaymentTestService(t, db)
 	ctx := context.Background()
 
-	_, err := service.CreateIntent(ctx, PaymentIntentRequest{
-		BizType: "order", BizID: 10, PayerType: commonlogic.PayerTypeUser,
+	_, err := service.CreateIntent(ctx, payment.PaymentIntentRequest{
+		BizType: "order", BizID: 10, PayerType: payment.PayerTypeUser,
 		PayerID: 7, Amount: 100, ClientToken: "key-10",
 	})
 	require.NoError(t, err)
 
 	// 同一幂等键改了金额。
-	_, err = service.CreateIntent(ctx, PaymentIntentRequest{
-		BizType: "order", BizID: 10, PayerType: commonlogic.PayerTypeUser,
+	_, err = service.CreateIntent(ctx, payment.PaymentIntentRequest{
+		BizType: "order", BizID: 10, PayerType: payment.PayerTypeUser,
 		PayerID: 7, Amount: 200, ClientToken: "key-10",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrIdempotencyConflict)
+	assert.ErrorIs(t, err, payment.ErrIdempotencyConflict)
 
 	// 同一业务单不带幂等键但金额不一致。
-	_, err = service.CreateIntent(ctx, PaymentIntentRequest{
-		BizType: "order", BizID: 10, PayerType: commonlogic.PayerTypeUser,
+	_, err = service.CreateIntent(ctx, payment.PaymentIntentRequest{
+		BizType: "order", BizID: 10, PayerType: payment.PayerTypeUser,
 		PayerID: 7, Amount: 300,
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrIntentConflict)
+	assert.ErrorIs(t, err, payment.ErrIntentConflict)
 
 	// 同一业务单但付款人不一致。
-	_, err = service.CreateIntent(ctx, PaymentIntentRequest{
-		BizType: "order", BizID: 10, PayerType: commonlogic.PayerTypeUser,
+	_, err = service.CreateIntent(ctx, payment.PaymentIntentRequest{
+		BizType: "order", BizID: 10, PayerType: payment.PayerTypeUser,
 		PayerID: 8, Amount: 100,
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrIntentConflict)
+	assert.ErrorIs(t, err, payment.ErrIntentConflict)
 }
 
 // TestPayBalanceRollbackKeepsTokenUsable 验证扣款失败时整个支付事务回滚：
 // token 不被占用、不产生交易记录，充值后可用同一 token 重试成功。
 func TestPayBalanceRollbackKeepsTokenUsable(t *testing.T) {
-	db := paymentTestDB(t)
-	service := paymentTestService(t, db)
+	db := userPaymentTestDB(t)
+	service := userPaymentTestService(t, db)
 	ctx := context.Background()
 
 	// 测试用户余额 100000，意图金额超过余额以触发扣款失败。
-	created, err := service.CreateIntent(ctx, PaymentIntentRequest{
+	created, err := service.CreateIntent(ctx, payment.PaymentIntentRequest{
 		BizType: "test_biz", BizID: 2, BizNo: "B-2",
-		PayerType: commonlogic.PayerTypeUser, PayerID: 7, Amount: 200000,
+		PayerType: payment.PayerTypeUser, PayerID: 7, Amount: 200000,
 	})
 	require.NoError(t, err)
 
 	_, err = service.PayBalance(ctx, created.Token, 7)
-	require.ErrorIs(t, err, commonlogic.ErrInsufficientBalance)
+	require.ErrorIs(t, err, asset.ErrInsufficientBalance)
 
 	var record model.PaymentToken
 	require.NoError(t, db.Where("intent_id = ?", created.Intent.ID).First(&record).Error)

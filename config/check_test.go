@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"chihqiang/ten-admin/core/crypt"
+	paymentrepo "chihqiang/ten-admin/core/repository/payment"
 )
 
 // TestCheckRejectsInvalidConfig 验证非法配置在校验阶段返回错误。
@@ -24,7 +25,7 @@ func TestCheckAcceptsValidConfig(t *testing.T) {
 			Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"},
 			Expire: time.Hour,
 		},
-		Payment:      Payment{TokenSecret: "production-payment-secret-at-least-32-bytes"},
+		Payment:      paymentrepo.Config{TokenSecret: "production-payment-secret-at-least-32-bytes"},
 		RequestCrypt: crypt.Config{CurrentKID: "2026-01"},
 		Security:     Security{TrustedProxies: []string{"127.0.0.1"}},
 	}
@@ -39,7 +40,7 @@ func TestCheckRejectsDefaultPaymentSecret(t *testing.T) {
 			Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"},
 			Expire: time.Hour,
 		},
-		Payment: Payment{TokenSecret: DefaultPaymentTokenSecret},
+		Payment: paymentrepo.Config{TokenSecret: DefaultPaymentTokenSecret},
 	}
 	require.ErrorIs(t, cfg.Check(), ErrWeakPaymentTokenSecret)
 

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	commonlogic "chihqiang/ten-admin/logic/common"
+	"chihqiang/ten-admin/core/repository/asset"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
@@ -47,7 +47,7 @@ func TestUserAssetAdjust(t *testing.T) {
 	_, err = assets.AdjustAsset(ctx, user.ID, 7, &AssetAdjustRequest{
 		AssetType: "balance", Amount: -999999, Reason: "余额不足",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInsufficientBalance)
+	assert.ErrorIs(t, err, asset.ErrInsufficientBalance)
 
 	pointsCredit, err := assets.AdjustAsset(ctx, user.ID, 7, &AssetAdjustRequest{
 		AssetType: "points", Amount: 50, Reason: "积分补偿",
@@ -66,7 +66,7 @@ func TestUserAssetAdjust(t *testing.T) {
 	_, err = assets.AdjustAsset(ctx, user.ID, 7, &AssetAdjustRequest{
 		AssetType: "points", Amount: -999, Reason: "积分不足",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInsufficientPoints)
+	assert.ErrorIs(t, err, asset.ErrInsufficientPoints)
 
 	// 同一个 key 重复调用返回同一条流水，余额只变更一次。
 	idempotent := &AssetAdjustRequest{
@@ -109,17 +109,17 @@ func TestUserAssetAdjust(t *testing.T) {
 	_, err = assets.AdjustAsset(ctx, user.ID, 7, &AssetAdjustRequest{
 		AssetType: "balance", Amount: 100,
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInvalidAssetReason)
+	assert.ErrorIs(t, err, asset.ErrInvalidAssetReason)
 
 	_, err = assets.AdjustAsset(ctx, 999999, 7, &AssetAdjustRequest{
 		AssetType: "balance", Amount: 100, Reason: "测试",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrUserNotFound)
+	assert.ErrorIs(t, err, asset.ErrUserNotFound)
 
 	_, err = assets.AdjustAsset(ctx, user.ID, 0, &AssetAdjustRequest{
 		AssetType: "balance", Amount: 100, Reason: "测试",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInvalidOperatorType)
+	assert.ErrorIs(t, err, asset.ErrInvalidOperatorType)
 
 	// 幂等键按用户和资产类型命名空间存储。
 	var idempotentLog model.UserAssetLog
@@ -161,5 +161,5 @@ func TestUserAssetListLogs(t *testing.T) {
 	assert.EqualValues(t, 2, filtered.Total)
 
 	_, err = assets.ListLogs(ctx, ListAssetLogsQuery{AssetType: 99})
-	assert.ErrorIs(t, err, commonlogic.ErrInvalidAssetType)
+	assert.ErrorIs(t, err, asset.ErrInvalidAssetType)
 }

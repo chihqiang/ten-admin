@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	commonlogic "chihqiang/ten-admin/logic/common"
+	"chihqiang/ten-admin/core/repository/asset"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
@@ -19,7 +19,7 @@ func TestUserAssetCreditAndDebit(t *testing.T) {
 	user := model.User{Username: "asset-user", Password: "x", Status: model.StatusEnabled}
 	require.NoError(t, database.Create(&user).Error)
 
-	credit, err := assets.AddAsset(ctx, commonlogic.AssetChange{
+	credit, err := assets.AddAsset(ctx, asset.Change{
 		UserID: user.ID, AssetType: model.AssetTypePoints, Amount: 100,
 		Reason: "签到奖励", BizType: "checkin", BizID: "2026-11-25",
 		OperatorType: model.OperatorTypeUser, OperatorID: user.ID,
@@ -33,7 +33,7 @@ func TestUserAssetCreditAndDebit(t *testing.T) {
 	require.NoError(t, database.First(&user, user.ID).Error)
 	assert.EqualValues(t, 100, user.Points)
 
-	debit, err := assets.DeductAsset(ctx, commonlogic.AssetChange{
+	debit, err := assets.DeductAsset(ctx, asset.Change{
 		UserID: user.ID, AssetType: model.AssetTypePoints, Amount: 30,
 		Reason:       "兑换",
 		OperatorType: model.OperatorTypeAccount, OperatorID: 1,
@@ -42,24 +42,24 @@ func TestUserAssetCreditAndDebit(t *testing.T) {
 	assert.EqualValues(t, 70, debit.AfterAmount)
 	assert.EqualValues(t, -30, debit.ChangeAmount)
 
-	_, err = assets.DeductAsset(ctx, commonlogic.AssetChange{
+	_, err = assets.DeductAsset(ctx, asset.Change{
 		UserID: user.ID, AssetType: model.AssetTypePoints, Amount: 1000,
 		Reason: "测试积分不足",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInsufficientPoints)
+	assert.ErrorIs(t, err, asset.ErrInsufficientPoints)
 
-	balance, err := assets.AddAsset(ctx, commonlogic.AssetChange{
+	balance, err := assets.AddAsset(ctx, asset.Change{
 		UserID: user.ID, AssetType: model.AssetTypeBalance, Amount: 1000,
 		Reason: "充值",
 	})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1000, balance.AfterAmount)
 
-	_, err = assets.DeductAsset(ctx, commonlogic.AssetChange{
+	_, err = assets.DeductAsset(ctx, asset.Change{
 		UserID: user.ID, AssetType: model.AssetTypeBalance, Amount: 1200,
 		Reason: "测试余额不足",
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInsufficientBalance)
+	assert.ErrorIs(t, err, asset.ErrInsufficientBalance)
 
 	page, err := assets.ListLogs(ctx, user.ID, ListAssetLogsQuery{})
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestUserAssetIdempotency(t *testing.T) {
 	user := model.User{Username: "asset-idem", Password: "x", Status: model.StatusEnabled}
 	require.NoError(t, database.Create(&user).Error)
 
-	change := commonlogic.AssetChange{
+	change := asset.Change{
 		UserID: user.ID, AssetType: model.AssetTypePoints, Amount: 50,
 		Reason: "签到奖励", IdempotencyKey: "checkin-2026-11-25",
 	}
@@ -90,9 +90,9 @@ func TestUserAssetIdempotency(t *testing.T) {
 	require.NoError(t, database.First(&user, user.ID).Error)
 	assert.EqualValues(t, 50, user.Points)
 
-	_, err = assets.AddAsset(ctx, commonlogic.AssetChange{
+	_, err = assets.AddAsset(ctx, asset.Change{
 		UserID: user.ID, AssetType: model.AssetTypePoints, Amount: 1,
 		Reason: "测试", OperatorType: model.OperatorTypeAccount,
 	})
-	assert.ErrorIs(t, err, commonlogic.ErrInvalidOperatorType)
+	assert.ErrorIs(t, err, asset.ErrInvalidOperatorType)
 }

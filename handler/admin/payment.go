@@ -6,23 +6,23 @@ import (
 	"github.com/chihqiang/ten-go/rest"
 
 	"chihqiang/ten-admin/core/httpx"
-	adminlogic "chihqiang/ten-admin/logic/admin"
+	"chihqiang/ten-admin/core/repository/payment"
 	"chihqiang/ten-admin/model"
 )
 
 // PaymentHandler 处理后台支付管理与退款接口。
 type PaymentHandler struct {
-	payments *adminlogic.PaymentLogic
+	payments *payment.Service
 }
 
 // NewPaymentHandler 创建后台 PaymentHandler。
-func NewPaymentHandler(payments *adminlogic.PaymentLogic) *PaymentHandler {
+func NewPaymentHandler(payments *payment.Service) *PaymentHandler {
 	return &PaymentHandler{payments: payments}
 }
 
 // Intents 处理 GET /api/v1/payments/intents。
 func (h *PaymentHandler) Intents(w http.ResponseWriter, r *http.Request) {
-	result, err := h.payments.ListIntents(r.Context(), adminlogic.AdminQuery{
+	result, err := h.payments.ListIntents(r.Context(), payment.AdminQuery{
 		Page: httpx.QueryInt(r, "page"), Size: httpx.QueryInt(r, "size"),
 		Keyword: rest.QueryParam(r, "keyword"), Status: rest.QueryParam(r, "status"),
 		BizType: rest.QueryParam(r, "bizType"),
@@ -70,7 +70,7 @@ func (h *PaymentHandler) Refund(w http.ResponseWriter, r *http.Request) {
 		_ = rest.ErrorJSONCtx(r.Context(), w, err)
 		return
 	}
-	refund, err := h.payments.Refund(r.Context(), adminlogic.PaymentRefundRequest{
+	refund, err := h.payments.Refund(r.Context(), payment.PaymentRefundRequest{
 		IntentID: id, Amount: req.Amount, Reason: req.Reason, RequestID: req.RequestID,
 		OperatorType: model.OperatorTypeAccount, OperatorID: uid,
 	})
@@ -83,7 +83,7 @@ func (h *PaymentHandler) Refund(w http.ResponseWriter, r *http.Request) {
 
 // Transactions 处理 GET /api/v1/payments/transactions。
 func (h *PaymentHandler) Transactions(w http.ResponseWriter, r *http.Request) {
-	result, err := h.payments.ListTransactions(r.Context(), adminlogic.AdminQuery{
+	result, err := h.payments.ListTransactions(r.Context(), payment.AdminQuery{
 		Page: httpx.QueryInt(r, "page"), Size: httpx.QueryInt(r, "size"),
 		Keyword: rest.QueryParam(r, "keyword"), Status: rest.QueryParam(r, "status"),
 		BizType: rest.QueryParam(r, "bizType"),
@@ -97,7 +97,7 @@ func (h *PaymentHandler) Transactions(w http.ResponseWriter, r *http.Request) {
 
 // Refunds 处理 GET /api/v1/payments/refunds。
 func (h *PaymentHandler) Refunds(w http.ResponseWriter, r *http.Request) {
-	result, err := h.payments.ListRefunds(r.Context(), adminlogic.AdminQuery{
+	result, err := h.payments.ListRefunds(r.Context(), payment.AdminQuery{
 		Page: httpx.QueryInt(r, "page"), Size: httpx.QueryInt(r, "size"),
 		Keyword: rest.QueryParam(r, "keyword"), Status: rest.QueryParam(r, "status"),
 		BizType: rest.QueryParam(r, "bizType"),

@@ -16,6 +16,7 @@ import (
 	"chihqiang/ten-admin/core/crypt"
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/oidc"
+	paymentrepo "chihqiang/ten-admin/core/repository/payment"
 )
 
 var (
@@ -88,36 +89,20 @@ type Config struct {
 	rest.Config
 	// PublicURL 是服务对外访问地址（如 https://admin.example.com）。非空时
 	// OIDC Discovery 用它生成 issuer 与各 endpoint，避免受 Host 头影响。
-	PublicURL    string       `json:",optional"`
-	DB           orm.Config   `json:"db"`
-	JWT          JWT          `json:"jwt"`
-	Authz        Authz        `json:"authz"`
-	Admin        Admin        `json:"admin,optional"`
-	CORS         CORS         `json:"cors,optional"`
-	Security     Security     `json:"security,optional"`
-	Audit        Audit        `json:"audit,optional"`
-	Redis        Redis        `json:"redis,optional"`
-	Storage      Storage      `json:"storage,optional"`
-	Task         Task         `json:"task,optional"`
-	Payment      Payment      `json:"payment,optional"`
-	Checkin      Checkin      `json:"checkin,optional"`
-	RequestCrypt crypt.Config `json:"requestCrypt,optional"`
-}
-
-// Payment 配置通用支付。
-type Payment struct {
-	// TokenSecret 是支付 token 的独立加密密钥。
-	TokenSecret string `json:",default=dev-payment-token-secret-change-me"`
-	// TokenTTL 是公开支付 token 的有效期。
-	TokenTTL time.Duration `json:",default=30m"`
-	// IntentTTL 是支付意图的有效期。
-	IntentTTL time.Duration `json:",default=30m"`
-	// PublicRateLimit 是公开支付查询每分钟每 IP 的请求上限。
-	PublicRateLimit int `json:",default=30"`
-	// PayRateLimit 是余额支付每分钟每用户的上限。
-	PayRateLimit int `json:",default=5"`
-	// RateWindow 是支付限流窗口。
-	RateWindow time.Duration `json:",default=1m"`
+	PublicURL    string             `json:",optional"`
+	DB           orm.Config         `json:"db"`
+	JWT          JWT                `json:"jwt"`
+	Authz        Authz              `json:"authz"`
+	Admin        Admin              `json:"admin,optional"`
+	CORS         CORS               `json:"cors,optional"`
+	Security     Security           `json:"security,optional"`
+	Audit        Audit              `json:"audit,optional"`
+	Redis        Redis              `json:"redis,optional"`
+	Storage      Storage            `json:"storage,optional"`
+	Task         Task               `json:"task,optional"`
+	Payment      paymentrepo.Config `json:"payment,optional"`
+	Checkin      Checkin            `json:"checkin,optional"`
+	RequestCrypt crypt.Config       `json:"requestCrypt,optional"`
 }
 
 // Checkin 配置会员签到。

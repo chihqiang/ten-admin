@@ -22,8 +22,10 @@ import (
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/core/oidc"
+	"chihqiang/ten-admin/core/repository/asset"
 	"chihqiang/ten-admin/core/repository/auditlog"
 	"chihqiang/ten-admin/core/repository/authz"
+	paymentrepo "chihqiang/ten-admin/core/repository/payment"
 	"chihqiang/ten-admin/core/repository/session"
 	"chihqiang/ten-admin/core/repository/task"
 	"chihqiang/ten-admin/database"
@@ -58,6 +60,10 @@ type ServiceContext struct {
 	PaymentPublicLimiter *kit.Limiter
 	// PaymentBalanceLimiter 是余额支付限流器。
 	PaymentBalanceLimiter *kit.Limiter
+	// PaymentService handles payment intents, payment processing, and refunds.
+	PaymentService *paymentrepo.Service
+	// AssetLedger applies balance and points changes with their asset logs.
+	AssetLedger *asset.Ledger
 
 	// RequestCrypt 是请求体解密器。
 	RequestCrypt *crypt.Decryptor
@@ -82,7 +88,7 @@ type ServiceContext struct {
 	AuditWriter *auditlog.Writer
 }
 
-// NewServiceContext 初始化数据库、Redis、存储、请求解密、授权、会话、验证码与任务基础设施。
+// NewServiceContext 初始化数据库、Redis、存储、请求解密、授权、支付、会话、验证码与任务基础设施。
 func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext, error) {
 	// SQLite 文件库先确保父目录存在，避免首次启动因目录缺失失败。
 	if err := ensureSQLiteDir(cfg.DB); err != nil {
@@ -100,6 +106,12 @@ func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext,
 	if err := database.Seed(ctx, db, cfg); err != nil {
 		_ = orm.Close(db)
 		return nil, err
+	}
+	assetLedger := asset.NewLedger(db)
+	paymentService, err := paymentrepo.NewService(db, cfg.Payment, assetLedger)
+	if err != nil {
+		_ = orm.Close(db)
+		return nil, fmt.Errorf("svc: 初始化支付服务失败: %w", err)
 	}
 
 	objectStore, err := tenstorage.New(cfg.Storage.Config)
@@ -234,6 +246,8 @@ func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext,
 		RequestCrypt:         requestCrypt,
 		PasskeyStore:         passkeyStore,
 		PaymentPublicLimiter: paymentPublicLimiter, PaymentBalanceLimiter: paymentBalanceLimiter,
+		PaymentService: paymentService,
+		AssetLedger:    assetLedger,
 		IPResolver:     ipResolver,
 		TokenParser:    parser,
 		AccountSession: session.NewAccountSession(db),

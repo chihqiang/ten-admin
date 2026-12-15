@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/httpx"
-	commonlogic "chihqiang/ten-admin/logic/common"
+	"chihqiang/ten-admin/core/repository/asset"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
@@ -73,12 +73,16 @@ type ListAssetLogsQuery struct {
 // UserAssetLogic 负责后台用户资产调账与流水查询。
 type UserAssetLogic struct {
 	db     *gorm.DB
-	ledger *commonlogic.UserAssetLedger
+	ledger *asset.Ledger
 }
 
 // NewUserAssetLogic 创建后台用户资产逻辑。
 func NewUserAssetLogic(core *svc.ServiceContext) *UserAssetLogic {
-	return &UserAssetLogic{db: core.DB, ledger: commonlogic.NewUserAssetLedger(core)}
+	ledger := core.AssetLedger
+	if ledger == nil {
+		ledger = asset.NewLedger(core.DB)
+	}
+	return &UserAssetLogic{db: core.DB, ledger: ledger}
 }
 
 // AdjustAsset 由管理员调整用户余额或积分。amount 正数增加、负数扣减；
@@ -87,7 +91,7 @@ func (l *UserAssetLogic) AdjustAsset(ctx context.Context, userID, operatorID int
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
-	if req.Amount == 0 || req.Amount > commonlogic.MaxAssetAmount || req.Amount < -commonlogic.MaxAssetAmount {
+	if req.Amount == 0 || req.Amount > asset.MaxAssetAmount || req.Amount < -asset.MaxAssetAmount {
 		return nil, ErrInvalidAdjustAmount
 	}
 
@@ -101,7 +105,7 @@ func (l *UserAssetLogic) AdjustAsset(ctx context.Context, userID, operatorID int
 		amount = -amount
 	}
 
-	change := commonlogic.AssetChange{
+	change := asset.Change{
 		UserID:       userID,
 		AssetType:    assetType,
 		Amount:       amount,

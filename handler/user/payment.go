@@ -8,22 +8,22 @@ import (
 
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
-	userlogic "chihqiang/ten-admin/logic/user"
+	"chihqiang/ten-admin/core/repository/payment"
 	"chihqiang/ten-admin/svc"
 )
 
 // PaymentHandler 处理公开支付页和余额支付接口。
 type PaymentHandler struct {
-	payments      *userlogic.PaymentLogic
+	payments      *payment.Service
 	ip            *httpx.IPResolver
 	publicLimiter *kit.Limiter
 	payLimiter    *kit.Limiter
 }
 
 // NewPaymentHandler 创建用户 PaymentHandler。
-func NewPaymentHandler(payments *userlogic.PaymentLogic, core *svc.ServiceContext) *PaymentHandler {
+func NewPaymentHandler(core *svc.ServiceContext) *PaymentHandler {
 	return &PaymentHandler{
-		payments: payments, ip: core.IPResolver,
+		payments: core.PaymentService, ip: core.IPResolver,
 		publicLimiter: core.PaymentPublicLimiter,
 		payLimiter:    core.PaymentBalanceLimiter,
 	}
