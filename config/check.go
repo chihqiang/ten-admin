@@ -1,6 +1,10 @@
 package config
 
-import "github.com/chihqiang/ten-go/core/logger"
+import (
+	"strings"
+
+	"github.com/chihqiang/ten-go/core/logger"
+)
 
 // Check 校验配置并输出启动告警。校验失败时返回错误，调用方只需决定
 // 是否继续启动；告警只提示风险，不阻止服务启动。
@@ -19,6 +23,10 @@ func (c Config) Check() error {
 	if c.RequestCrypt.CurrentKID == "dev" {
 		logger.Warn("requestCrypt.currentKid=dev：正在使用开发密钥，生产环境必须更换请求加密密钥",
 			logger.String("config", "requestCrypt.currentKid"))
+	}
+	if strings.TrimSpace(c.PublicURL) == "" {
+		logger.Warn("publicUrl 未配置：OIDC issuer 与端点将从请求 Host 推导，生产环境请设置 APP_PUBLIC_URL",
+			logger.String("config", "publicUrl"))
 	}
 	if len(c.Security.TrustedProxies) == 0 {
 		logger.Warn("security.trustedProxies 为空：若部署在反向代理后，登录限流与审计会把所有请求视为同一 IP",

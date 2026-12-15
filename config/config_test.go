@@ -366,6 +366,14 @@ func TestDeployConfigRequiresStrongEnv(t *testing.T) {
 	t.Setenv("JWT_SECRET", "01234567890123456789012345678901")
 	t.Setenv("ADMIN_PASSWORD", "a-strong-passphrase")
 
+	// 支付密钥同样没有可用默认值，缺省时必须拒绝启动。
+	var weakPayment Config
+	err = conf.Load("../deploy/conf/config.yaml", &weakPayment, conf.UseEnv())
+	require.Error(t, err, "缺少支付密钥时部署配置必须拒绝启动")
+	assert.ErrorIs(t, err, ErrWeakPaymentTokenSecret)
+
+	t.Setenv("PAYMENT_TOKEN_SECRET", "01234567890123456789012345678901")
+
 	var secure Config
 	require.NoError(t, conf.Load("../deploy/conf/config.yaml", &secure, conf.UseEnv()))
 	assert.True(t, secure.Admin.MustChangePassword)

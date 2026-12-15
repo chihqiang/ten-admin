@@ -263,3 +263,40 @@ func TestCreateIntentRejectsMismatchedReuse(t *testing.T) {
 	})
 	assert.ErrorIs(t, err, commonlogic.ErrIntentConflict)
 }
+
+// TestPayBalanceRollbackKeepsTokenUsable 验证扣款失败时整个支付事务回滚：
+// token 不被占用、不产生交易记录，充值后可用同一 token 重试成功。
+func TestPayBalanceRollbackKeepsTokenUsable(t *testing.T) {
+	db := paymentTestDB(t)
+	service := paymentTestService(t, db)
+	ctx := context.Background()
+
+	// 测试用户余额 100000，意图金额超过余额以触发扣款失败。
+	created, err := service.CreateIntent(ctx, PaymentIntentRequest{
+		BizType: "test_biz", BizID: 2, BizNo: "B-2",
+		PayerType: commonlogic.PayerTypeUser, PayerID: 7, Amount: 200000,
+	})
+	require.NoError(t, err)
+
+	_, err = service.PayBalance(ctx, created.Token, 7)
+	require.ErrorIs(t, err, commonlogic.ErrInsufficientBalance)
+
+	var record model.PaymentToken
+	require.NoError(t, db.Where("intent_id = ?", created.Intent.ID).First(&record).Error)
+	assert.Nil(t, record.UsedAt, "扣款失败时 token 必须随事务回滚")
+
+	var intent model.PaymentIntent
+	require.NoError(t, db.First(&intent, created.Intent.ID).Error)
+	assert.Equal(t, model.PaymentIntentPending, intent.Status)
+
+	var transactions int64
+	require.NoError(t, db.Model(&model.PaymentTransaction{}).
+		Where("intent_id = ?", intent.ID).Count(&transactions).Error)
+	assert.Zero(t, transactions, "回滚后不应残留交易记录")
+
+	// 充值后同一 token 可以重试。
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 7).Update("balance", 300000).Error)
+	paid, err := service.PayBalance(ctx, created.Token, 7)
+	require.NoError(t, err)
+	assert.Equal(t, model.PaymentIntentPaid, paid.Status)
+}

@@ -1,9 +1,6 @@
 # 一体化镜像：Go 后端 + Next 管理台 + www 静态站 + Nginx + Supervisor
 # 构建：docker build -t zhiqiangwang/app:ten-admin .
-# 运行：docker run -d --name ten-admin-all -p 80:80 \
-#   -e JWT_SECRET="$(openssl rand -hex 32)" \
-#   -e ADMIN_PASSWORD="$(openssl rand -base64 18)" \
-#   -v ten-admin-data:/app/data zhiqiangwang/app:ten-admin
+# 运行：docker run -d --name ten-admin-all -p 80:80 -e JWT_SECRET="$(openssl rand -hex 32)" -e PAYMENT_TOKEN_SECRET="$(openssl rand -hex 32)" -e ADMIN_PASSWORD="admin1234" -v ten-admin-data:/app/data zhiqiangwang/app:ten-admin
 
 FROM golang:1.25-alpine AS go-builder
 

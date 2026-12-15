@@ -24,9 +24,31 @@ func TestCheckAcceptsValidConfig(t *testing.T) {
 			Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"},
 			Expire: time.Hour,
 		},
-		Payment:      Payment{TokenSecret: "a-production-payment-secret"},
+		Payment:      Payment{TokenSecret: "production-payment-secret-at-least-32-bytes"},
 		RequestCrypt: crypt.Config{CurrentKID: "2026-01"},
 		Security:     Security{TrustedProxies: []string{"127.0.0.1"}},
 	}
+	require.NoError(t, cfg.Check())
+}
+
+// TestCheckRejectsDefaultPaymentSecret 验证生产模式拒绝开发默认的支付密钥。
+func TestCheckRejectsDefaultPaymentSecret(t *testing.T) {
+	cfg := Config{
+		DB: orm.Config{Driver: orm.DriverSQLite},
+		JWT: JWT{
+			Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"},
+			Expire: time.Hour,
+		},
+		Payment: Payment{TokenSecret: DefaultPaymentTokenSecret},
+	}
+	require.ErrorIs(t, cfg.Check(), ErrWeakPaymentTokenSecret)
+
+	// 过短的自定义密钥同样拒绝。
+	cfg.Payment.TokenSecret = "too-short"
+	require.ErrorIs(t, cfg.Check(), ErrWeakPaymentTokenSecret)
+
+	// 开发模式允许示例密钥，仅保留启动告警。
+	cfg.Payment.TokenSecret = DefaultPaymentTokenSecret
+	cfg.JWT.AllowInsecureSecret = true
 	require.NoError(t, cfg.Check())
 }

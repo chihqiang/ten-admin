@@ -132,6 +132,8 @@ func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext,
 	cryptConfig := cfg.RequestCrypt
 	if redisClient != nil {
 		cryptConfig.Nonces = crypt.NewRedisNonceStore(redisClient.Client())
+	} else {
+		logger.Info("requestCrypt nonce 使用进程内存储：多实例部署必须启用 Redis 才能跨实例防重放")
 	}
 	requestCrypt, err := crypt.NewDecryptor(cryptConfig)
 	if err != nil {
@@ -168,14 +170,18 @@ func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext,
 		Width: cfg.Security.Captcha.Width, Height: cfg.Security.Captcha.Height,
 	})
 
+	// 登录 / OAuth 限流在 Redis 故障时选择放行（fail-open），避免缓存故障导致
+	// 所有人都无法登录；账号锁定仍由数据库兜底。支付限流相反（fail-closed），
+	// 见下方：宁可在故障时拒绝支付，也不能失去金额保护。
 	loginLimiter := kit.NewLimiter(cfg.Security.Login.RateLimit, cfg.Security.Login.RateWindow)
-	if redisClient != nil {
-		loginLimiter = kit.NewLimiterWithRedisOptions(redisClient.Client(), "ten-admin:login",
-			cfg.Security.Login.RateLimit, cfg.Security.Login.RateWindow, true)
-	}
 	userLoginLimiter := kit.NewLimiter(cfg.Security.Login.RateLimit, cfg.Security.Login.RateWindow)
 	oauthTokenLimiter := kit.NewLimiter(cfg.Security.Login.RateLimit, cfg.Security.Login.RateWindow)
 	if redisClient != nil {
+		loginLimiter = kit.NewLimiterWithRedisOptions(redisClient.Client(), "ten-admin:login",
+			cfg.Security.Login.RateLimit, cfg.Security.Login.RateWindow, true)
+		// C 端登录与后台一致：启用 Redis 后必须共享计数，否则多实例各限各的。
+		userLoginLimiter = kit.NewLimiterWithRedisOptions(redisClient.Client(), "ten-admin:user:login",
+			cfg.Security.Login.RateLimit, cfg.Security.Login.RateWindow, true)
 		oauthTokenLimiter = kit.NewLimiterWithRedisOptions(redisClient.Client(), "ten-admin:oauth:token",
 			cfg.Security.Login.RateLimit, cfg.Security.Login.RateWindow, true)
 	}

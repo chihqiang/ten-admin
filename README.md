@@ -32,12 +32,22 @@
 
 ### 后端
 
+首次运行前先生成本地开发用的请求加密私钥（私钥不入库，`data/` 已被 Git 忽略）：
+
+```bash
+mkdir -p data/security
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits=2048 -out data/security/dev.pem
+chmod 600 data/security/dev.pem
+```
+
+然后启动：
+
 ```bash
 go mod download
 go run .
 ```
 
-[`config.yaml`](config.yaml) 是本地开发配置，带可直接运行的默认值（开发 JWT 密钥、`admin/admin123`），无需额外环境变量。
+[`config.yaml`](config.yaml) 是本地开发配置，带可直接运行的默认值（开发 JWT 密钥、`admin/admin123`），除上面一次性生成的私钥外无需额外环境变量。
 
 准上线/生产使用 [`deploy/conf/config.yaml`](deploy/conf/config.yaml)，其中的密钥与口令全部通过环境变量注入。
 
@@ -107,11 +117,12 @@ http://localhost:5173
 docker build -t zhiqiangwang/app:ten-admin .
 ```
 
-运行（首次启动必须提供 JWT 密钥与管理员密码）：
+运行（首次启动必须提供 JWT 密钥、支付 token 密钥与管理员密码）：
 
 ```bash
 docker run -d --name ten-admin-all -p 80:80 \
   -e JWT_SECRET="$(openssl rand -hex 32)" \
+  -e PAYMENT_TOKEN_SECRET="$(openssl rand -hex 32)" \
   -e ADMIN_PASSWORD="$(openssl rand -base64 18)" \
   -v ten-admin-data:/app/data \
   zhiqiangwang/app:ten-admin
@@ -125,7 +136,7 @@ docker run -d --name ten-admin-all -p 80:80 \
 接口：  http://127.0.0.1/api/v1/site/config
 ```
 
-镜像没有可用的默认密钥或默认密码：缺少 `JWT_SECRET` 会因弱密钥拒绝启动，
+镜像没有可用的默认密钥或默认密码：缺少 `JWT_SECRET` 或 `PAYMENT_TOKEN_SECRET` 会因弱密钥拒绝启动，
 缺少 `ADMIN_PASSWORD` 且账号表为空时会建号失败并提示。
 
 生产环境必须覆盖：
@@ -143,10 +154,12 @@ docker run -d --name ten-admin-all -p 80:80 \
 首次启动自动生成：
 
 ```text
-/app/data/security/dev.pem
+/app/data/security/docker.pem
 ```
 
 需要固定密钥时可挂载覆盖；生产环境应挂载固定密钥，避免重建容器后客户端缓存的公钥失效。
+
+一体化镜像内的 Nginx 只提供 HTTP：生产环境必须由外层网关（反向代理或负载均衡）终止 TLS，不要把 80 端口直接暴露到公网。
 
 ## 配置
 
@@ -163,6 +176,9 @@ ALLOW_INSECURE_SECRET
 ADMIN_USERNAME
 ADMIN_PASSWORD
 PAYMENT_TOKEN_SECRET
+APP_PUBLIC_URL
+STORAGE_URL
+CORS_ENABLED
 DB_DRIVER
 DB_HOST
 DB_PORT
@@ -180,7 +196,9 @@ APP_PORT
 - `jwt.secret`（并设置 `ALLOW_INSECURE_SECRET=false`）
 - 管理员初始密码
 - 支付 token 密钥
-- CORS 域名
+- `publicUrl`（OIDC issuer 与端点依赖它，避免从请求 Host 推导）
+- `storage.local.url`（使用 CDN 或独立前端域名时改为完整地址）
+- CORS 域名（仅在前后端分离部署时开启）
 - `security.trustedProxies`（一体化镜像已默认信任本机 nginx）
 
 ## 开发与测试

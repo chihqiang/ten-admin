@@ -366,6 +366,9 @@ func (s *PaymentLogic) MarkPaidByBiz(ctx context.Context, bizType string, bizID,
 }
 
 // PayBalance 使用余额支付 token 对应的支付意图。
+//
+// 占用 token、扣款、交易落库与意图状态更新在同一个事务内完成：任一步失败或
+// 进程崩溃都会整体回滚，不会留下「token 已用但意图仍 pending」的卡单状态。
 func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int64) (*model.PaymentIntent, error) {
 	claims, err := s.codec.Decode(strings.TrimSpace(token), s.now())
 	if err != nil {
@@ -408,31 +411,22 @@ func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int6
 		// 资产服务缺失时不能「跳过扣款但仍标记已支付」。
 		return nil, ErrPaymentServiceUnavailable
 	}
-	// 原子占用 token，避免并发请求同时进入业务扣款。
-	claimed := s.db.WithContext(ctx).Model(&model.PaymentToken{}).
-		Where("id = ? AND used_at IS NULL", tokenRecord.ID).
-		Update("used_at", s.now())
-	if claimed.Error != nil {
-		return nil, fmt.Errorf("payment: 占用支付 token 失败: %w", claimed.Error)
-	}
-	if claimed.RowsAffected == 0 {
-		return nil, commonlogic.ErrInvalidToken
-	}
 
 	var transactionSuffix [4]byte
 	_, _ = rand.Read(transactionSuffix[:])
 	transactionNo := "P" + time.Now().Format("20060102150405") + hex.EncodeToString(transactionSuffix[:])
-	transaction := model.PaymentTransaction{
-		TransactionNo: transactionNo, IntentID: intent.ID, Channel: "balance",
-		Amount: intent.Amount, Currency: intent.Currency, Status: model.PaymentTransactionPending,
-	}
-	if err := s.db.WithContext(ctx).Create(&transaction).Error; err != nil {
-		_ = s.db.WithContext(ctx).Model(&model.PaymentToken{}).Where("id = ?", tokenRecord.ID).Update("used_at", nil).Error
-		return nil, fmt.Errorf("payment: 创建支付交易失败: %w", err)
-	}
-
 	now := s.now()
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 事务内原子占用 token，并发请求只有一个能进入扣款。
+		claimed := tx.Model(&model.PaymentToken{}).
+			Where("id = ? AND used_at IS NULL", tokenRecord.ID).
+			Update("used_at", now)
+		if claimed.Error != nil {
+			return fmt.Errorf("payment: 占用支付 token 失败: %w", claimed.Error)
+		}
+		if claimed.RowsAffected == 0 {
+			return commonlogic.ErrInvalidToken
+		}
 		if err := s.assets.DeductAssetTx(ctx, tx, commonlogic.AssetChange{
 			UserID: userID, AssetType: model.AssetTypeBalance, Amount: intent.Amount,
 			Reason: "余额支付", BizType: intent.BizType, BizID: fmt.Sprintf("%d", intent.BizID),
@@ -441,19 +435,27 @@ func (s *PaymentLogic) PayBalance(ctx context.Context, token string, userID int6
 		}); err != nil {
 			return err
 		}
-		if err := tx.Model(&model.PaymentTransaction{}).Where("id = ?", transaction.ID).
-			Updates(map[string]any{"status": model.PaymentTransactionPaid, "paid_at": now}).Error; err != nil {
-			return err
+		transaction := model.PaymentTransaction{
+			TransactionNo: transactionNo, IntentID: intent.ID, Channel: "balance",
+			Amount: intent.Amount, Currency: intent.Currency,
+			Status: model.PaymentTransactionPaid, PaidAt: &now,
 		}
-		if err := tx.Model(&model.PaymentIntent{}).Where("id = ?", intent.ID).
-			Updates(map[string]any{"status": model.PaymentIntentPaid, "paid_amount": intent.Amount, "paid_at": now}).Error; err != nil {
-			return err
+		if err := tx.Create(&transaction).Error; err != nil {
+			return fmt.Errorf("payment: 创建支付交易失败: %w", err)
 		}
-		return tx.Model(&model.PaymentToken{}).Where("id = ? AND used_at IS NULL", tokenRecord.ID).
-			Update("used_at", now).Error
+		// 条件更新避免覆盖并发的关闭/退款等状态变更。
+		updated := tx.Model(&model.PaymentIntent{}).
+			Where("id = ? AND status IN ?", intent.ID, []string{model.PaymentIntentPending, model.PaymentIntentPaying}).
+			Updates(map[string]any{"status": model.PaymentIntentPaid, "paid_amount": intent.Amount, "paid_at": now})
+		if updated.Error != nil {
+			return fmt.Errorf("payment: 更新支付意图失败: %w", updated.Error)
+		}
+		if updated.RowsAffected == 0 {
+			return commonlogic.ErrIntentNotPayable
+		}
+		return nil
 	}); err != nil {
-		_ = s.db.WithContext(ctx).Model(&model.PaymentToken{}).Where("id = ? AND used_at IS NULL", tokenRecord.ID).Update("used_at", nil).Error
-		return nil, fmt.Errorf("payment: 更新支付状态失败: %w", err)
+		return nil, err
 	}
 	s.recordEvent(ctx, intent.ID, model.PaymentEventPaid, 1, userID, "余额支付成功")
 	intent.Status = model.PaymentIntentPaid

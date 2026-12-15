@@ -41,6 +41,8 @@ var (
 	ErrInvalidAuditRetention = errors.New("config: audit.retention 不能为负数")
 	// ErrWeakJWTSecret 表示 JWT 密钥过短或仍为示例值。
 	ErrWeakJWTSecret = errors.New("config: jwt.secret 至少 32 位且不能使用示例密钥；生产环境请更换密钥，或显式设置 jwt.allowInsecureSecret=true")
+	// ErrWeakPaymentTokenSecret 表示支付 token 密钥过短或仍为示例值。
+	ErrWeakPaymentTokenSecret = errors.New("config: payment.tokenSecret 至少 32 位且不能使用示例密钥；生产环境请通过 PAYMENT_TOKEN_SECRET 更换，或显式设置 jwt.allowInsecureSecret=true")
 	// ErrInvalidPasswordMinLength 表示密码最小长度低于 8。
 	ErrInvalidPasswordMinLength = errors.New("config: security.password.minLength 不能小于 8")
 	// ErrInvalidPasswordHistory 表示密码历史数量为负数。
@@ -336,6 +338,14 @@ func (c Config) Validate() error {
 			if _, weak := weakAdminPasswords[strings.ToLower(strings.TrimSpace(c.Admin.Password))]; weak {
 				return ErrWeakAdminPassword
 			}
+		}
+	}
+	// 支付 token 与 JWT 使用同一套开发模式开关：生产环境不允许示例密钥。
+	// 空值只出现在未经 conf 默认值填充的直接构造场景；正常加载会被补齐为
+	// 示例密钥，同样命中校验。
+	if !c.JWT.AllowInsecureSecret && c.Payment.TokenSecret != "" {
+		if len(c.Payment.TokenSecret) < 32 || c.Payment.TokenSecret == DefaultPaymentTokenSecret {
+			return ErrWeakPaymentTokenSecret
 		}
 	}
 	if err := oidc.ValidateConfig(c.Security.OIDC); err != nil {

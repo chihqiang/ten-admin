@@ -78,14 +78,13 @@ admin:
   # 首次登录后必须先修改密码
   mustChangePassword: true
 
-# 跨域（前后端分离必配）。enabled 为 false 时不写任何 CORS 响应头。
+# 跨域。一体化镜像中管理台、用户端与后端同源，默认关闭；
+# 前后端分离部署时再打开并填写明确的来源。
 cors:
-  enabled: true
-  # 允许的来源。留空表示允许任意来源（浏览器不会携带 Cookie 凭证）；
-  # 生产环境建议写明确域名，例如 https://admin.example.com
-  origins:
-    - http://localhost:5173
-    - http://localhost:3000
+  enabled: ${CORS_ENABLED:-false}
+  # 允许的来源。留空表示允许任意来源（浏览器不会携带 Cookie 凭证），
+  # 开启 CORS 时不要留空，例如 https://admin.example.com。
+  origins: []
   # 额外的允许请求头；Authorization、Content-Type 等已在默认列表里。
   headers: []
 
@@ -142,7 +141,7 @@ audit:
   # 日志保留时长，0 表示永久保留。
   retention: 2160h
 
-# 多实例部署时启用 Redis，共享权限缓存与登录限流；单实例可保持关闭。
+# 多实例部署时启用 Redis，共享权限缓存、登录限流与请求防重放 nonce；单实例可保持关闭。
 redis:
   enabled: ${REDIS_ENABLED:-false}
   addr: ${REDIS_ADDR:-127.0.0.1:6379}
@@ -157,8 +156,9 @@ storage:
   driver: ${STORAGE_DRIVER:-local}
   local:
     root_dir: ${STORAGE_ROOT_DIR:-./data/uploads}
-    # 对外访问地址前缀；可以是 CDN / 网关 / 后端完整地址。
-    url: ${STORAGE_URL:-http://127.0.0.1:8080/uploads}
+    # 对外访问地址前缀。同源部署用相对路径即可（一体化镜像由 nginx 转发 /uploads）；
+    # 使用 CDN 或独立前端域名时设置完整的 STORAGE_URL。
+    url: ${STORAGE_URL:-/uploads}
   # 单个文件最大字节数，默认 5MB
   maxSize: 5242880
   # 允许的 MIME 类型；留空默认允许常见图片
