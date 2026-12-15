@@ -128,13 +128,13 @@ func NewLedger(db *gorm.DB) *Ledger {
 
 // AddAssetTx 在业务事务内增加余额或积分。
 func (l *Ledger) AddAssetTx(ctx context.Context, tx *gorm.DB, change Change) error {
-	_, err := l.apply(ctx, tx.WithContext(ctx), change, true)
+	_, err := l.apply(tx.WithContext(ctx), change, true)
 	return err
 }
 
 // DeductAssetTx 在业务事务内扣减余额或积分。
 func (l *Ledger) DeductAssetTx(ctx context.Context, tx *gorm.DB, change Change) error {
-	_, err := l.apply(ctx, tx.WithContext(ctx), change, false)
+	_, err := l.apply(tx.WithContext(ctx), change, false)
 	return err
 }
 
@@ -143,7 +143,7 @@ func (l *Ledger) Apply(ctx context.Context, change Change, credit bool) (*model.
 	var result *model.UserAssetLog
 	err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		result, err = l.apply(ctx, tx, change, credit)
+		result, err = l.apply(tx, change, credit)
 		return err
 	})
 	if err != nil {
@@ -155,7 +155,7 @@ func (l *Ledger) Apply(ctx context.Context, change Change, credit bool) (*model.
 	return result, nil
 }
 
-func (l *Ledger) apply(ctx context.Context, tx *gorm.DB, change Change, credit bool) (*model.UserAssetLog, error) {
+func (l *Ledger) apply(tx *gorm.DB, change Change, credit bool) (*model.UserAssetLog, error) {
 	column, insufficient, err := change.assetColumn()
 	if err != nil {
 		return nil, err
