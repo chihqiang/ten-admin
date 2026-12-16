@@ -34,6 +34,8 @@ var (
 	ErrInvalidAssetReason = rest.NewStatusError(http.StatusBadRequest, "资产变动原因不能为空")
 	// ErrAssetTextTooLong 表示资产流水文本超过字段长度。
 	ErrAssetTextTooLong = rest.NewStatusError(http.StatusBadRequest, "资产变动文本过长")
+	// ErrAssetIdempotencyConflict 表示幂等键已用于另一组资产变动参数。
+	ErrAssetIdempotencyConflict = rest.NewStatusError(http.StatusConflict, "幂等键已用于其他资产变动")
 )
 
 const (
@@ -140,6 +142,10 @@ func (l *Ledger) DeductAssetTx(ctx context.Context, tx *gorm.DB, change Change) 
 
 // Apply 在独立事务内执行一次资产变动，并处理幂等键重复。
 func (l *Ledger) Apply(ctx context.Context, change Change, credit bool) (*model.UserAssetLog, error) {
+	// 先规范化，幂等冲突比对才能和落库时保存的值一致。
+	if err := change.Validate(); err != nil {
+		return nil, err
+	}
 	var result *model.UserAssetLog
 	err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -148,11 +154,38 @@ func (l *Ledger) Apply(ctx context.Context, change Change, credit bool) (*model.
 	})
 	if err != nil {
 		if errors.Is(err, errAssetIdempotent) {
-			return l.findByIdempotencyKey(ctx, change.IdempotencyKey)
+			entry, findErr := l.findByIdempotencyKey(ctx, change.IdempotencyKey)
+			if findErr != nil {
+				return nil, findErr
+			}
+			if matchErr := change.matchIdempotent(entry, credit); matchErr != nil {
+				return nil, matchErr
+			}
+			return entry, nil
 		}
 		return nil, err
 	}
 	return result, nil
+}
+
+// matchIdempotent 校验幂等键命中的流水是否与本次变动完全一致，避免把同一
+// 幂等键复用到其他用户、金额或业务单上静默返回旧结果。
+func (c Change) matchIdempotent(entry *model.UserAssetLog, credit bool) error {
+	delta := c.Amount
+	if !credit {
+		delta = -delta
+	}
+	if entry.UserID != c.UserID ||
+		entry.AssetType != c.AssetType ||
+		entry.ChangeAmount != delta ||
+		entry.Reason != c.Reason ||
+		entry.BizType != c.BizType ||
+		entry.BizID != c.BizID ||
+		entry.OperatorType != c.OperatorType ||
+		entry.OperatorID != c.OperatorID {
+		return ErrAssetIdempotencyConflict
+	}
+	return nil
 }
 
 func (l *Ledger) apply(tx *gorm.DB, change Change, credit bool) (*model.UserAssetLog, error) {
@@ -168,6 +201,9 @@ func (l *Ledger) apply(tx *gorm.DB, change Change, credit bool) (*model.UserAsse
 		var existing model.UserAssetLog
 		err := tx.Where("idempotency_key = ?", change.IdempotencyKey).First(&existing).Error
 		if err == nil {
+			if err := change.matchIdempotent(&existing, credit); err != nil {
+				return nil, err
+			}
 			return &existing, nil
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {

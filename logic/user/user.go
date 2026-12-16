@@ -182,15 +182,18 @@ func (l *UserLogic) Create(ctx context.Context, req *CreateUserRequest) (*model.
 		Phone: req.Phone, Email: req.Email,
 		GroupID: req.GroupID, Status: status,
 	}
-	if err := l.db.WithContext(ctx).Create(&user).Error; err != nil {
+	// 用户与初始密码历史必须原子写入：历史缺失会让“改回旧密码”检测失效。
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+		return l.passwords.AddUserHistoryTx(tx, user.ID, encoded)
+	})
+	if err != nil {
 		if orm.IsDuplicatedKey(err) {
 			return nil, ErrUserUsernameExists
 		}
 		return nil, fmt.Errorf("user: 创建用户失败: %w", err)
-	}
-	// 初始密码也写入历史，否则用户改一次再改回来时无法识别复用。
-	if err := l.passwords.AddUserHistory(ctx, user.ID, encoded); err != nil {
-		return nil, err
 	}
 	return l.Get(ctx, user.ID)
 }
@@ -264,7 +267,9 @@ func (l *UserLogic) Update(ctx context.Context, id int64, req *UpdateUserRequest
 		return nil, fmt.Errorf("user: 更新用户失败: %w", err)
 	}
 	if req.Status != nil && *req.Status == model.StatusDisabled {
-		_ = l.revokeCredentials(ctx, id)
+		if err := l.revokeCredentials(ctx, id); err != nil {
+			return nil, fmt.Errorf("user: 禁用用户后撤销凭证失败: %w", err)
+		}
 	}
 	return l.Get(ctx, user.ID)
 }
@@ -296,7 +301,9 @@ func (l *UserLogic) SetStatus(ctx context.Context, id int64, status int8) error 
 		return ErrUserNotFound
 	}
 	if status == model.StatusDisabled {
-		_ = l.revokeCredentials(ctx, id)
+		if err := l.revokeCredentials(ctx, id); err != nil {
+			return fmt.Errorf("user: 禁用用户后撤销凭证失败: %w", err)
+		}
 	}
 	return nil
 }
@@ -316,7 +323,9 @@ func (l *UserLogic) ResetPassword(ctx context.Context, id int64, password string
 	if err := l.passwords.SetUser(ctx, &user, password); err != nil {
 		return err
 	}
-	_ = l.revokeCredentials(ctx, id)
+	if err := l.revokeCredentials(ctx, id); err != nil {
+		return fmt.Errorf("user: 重置密码后撤销凭证失败: %w", err)
+	}
 	return nil
 }
 
@@ -336,7 +345,9 @@ func (l *UserLogic) Delete(ctx context.Context, id int64) error {
 	if result.RowsAffected == 0 {
 		return ErrUserNotFound
 	}
-	_ = l.revokeCredentials(ctx, id)
+	if err := l.revokeCredentials(ctx, id); err != nil {
+		return fmt.Errorf("user: 删除用户后撤销凭证失败: %w", err)
+	}
 	return nil
 }
 

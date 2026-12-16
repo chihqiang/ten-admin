@@ -13,7 +13,6 @@ import (
 	"math/big"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -117,7 +116,9 @@ type Signer struct {
 	order   []string
 }
 
-// Load 加载当前密钥和历史密钥；当前密钥不存在时生成开发密钥。
+// Load 加载当前密钥和历史公钥。密钥缺失时直接失败：OIDC 签名密钥必须在
+// 部署阶段显式生成并持久化，不能由进程静默生成，否则重启即换钥、多实例
+// 之间也会签发互不信任的 id_token。
 func (l Loader) Load() (*Signer, error) {
 	if len(l.Keys) == 0 {
 		return nil, fmt.Errorf("oidc: 至少需要一个密钥")
@@ -132,7 +133,7 @@ func (l Loader) Load() (*Signer, error) {
 		if _, exists := keys[item.KID]; exists {
 			return nil, fmt.Errorf("oidc: 密钥 kid %q 重复", item.KID)
 		}
-		key, err := l.loadKey(item.Path, item.KID == l.CurrentKID)
+		key, err := l.loadKey(item.Path)
 		if err != nil {
 			return nil, fmt.Errorf("oidc: 加载密钥 %q 失败: %w", item.KID, err)
 		}
@@ -148,28 +149,10 @@ func (l Loader) Load() (*Signer, error) {
 	return &Signer{issuer: strings.TrimRight(l.Issuer, "/"), current: l.CurrentKID, keys: keys, order: order}, nil
 }
 
-func (l Loader) loadKey(path string, generate bool) (*rsa.PrivateKey, error) {
+func (l Loader) loadKey(path string) (*rsa.PrivateKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		if !generate || !os.IsNotExist(err) {
-			return nil, err
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return nil, fmt.Errorf("创建密钥目录失败: %w", err)
-		}
-		key, genErr := rsa.GenerateKey(rand.Reader, 2048)
-		if genErr != nil {
-			return nil, fmt.Errorf("生成私钥失败: %w", genErr)
-		}
-		der, marshalErr := x509.MarshalPKCS8PrivateKey(key)
-		if marshalErr != nil {
-			return nil, fmt.Errorf("编码私钥失败: %w", marshalErr)
-		}
-		raw = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-		if writeErr := os.WriteFile(path, raw, 0o600); writeErr != nil {
-			return nil, fmt.Errorf("写入私钥失败: %w", writeErr)
-		}
-		return key, nil
+		return nil, err
 	}
 	return l.parseKey(raw)
 }

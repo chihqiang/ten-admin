@@ -96,3 +96,34 @@ func TestAssetLedgerTxSupportsBalanceAndPoints(t *testing.T) {
 	})
 	assert.ErrorIs(t, err, ErrInsufficientBalance)
 }
+
+// TestAssetLedgerRejectsIdempotencyKeyReuse 验证同一幂等键不能改参数复用。
+func TestAssetLedgerRejectsIdempotencyKeyReuse(t *testing.T) {
+	database := newAssetTestDB(t)
+	ctx := context.Background()
+	ledger := NewLedger(database)
+	user := model.User{Username: "asset-idem", Password: "x", Status: model.StatusEnabled}
+	require.NoError(t, database.Create(&user).Error)
+
+	change := Change{
+		UserID: user.ID, AssetType: model.AssetTypeBalance, Amount: 100,
+		Reason: "幂等充值", IdempotencyKey: "idem-1",
+	}
+	entry, err := ledger.Apply(ctx, change, true)
+	require.NoError(t, err)
+	assert.EqualValues(t, 100, entry.ChangeAmount)
+
+	// 相同参数重试返回原流水。
+	again, err := ledger.Apply(ctx, change, true)
+	require.NoError(t, err)
+	assert.Equal(t, entry.ID, again.ID)
+
+	// 参数变化必须拒绝，而不能静默返回旧结果。
+	reused := change
+	reused.Amount = 200
+	_, err = ledger.Apply(ctx, reused, true)
+	assert.ErrorIs(t, err, ErrAssetIdempotencyConflict)
+
+	require.NoError(t, database.First(&user, user.ID).Error)
+	assert.EqualValues(t, 100, user.Balance)
+}

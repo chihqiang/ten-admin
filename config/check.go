@@ -20,8 +20,8 @@ func (c Config) Check() error {
 		logger.Warn("payment.tokenSecret 仍为开发默认值，生产环境必须通过 PAYMENT_TOKEN_SECRET 更换",
 			logger.String("config", "payment.tokenSecret"))
 	}
-	if c.RequestCrypt.CurrentKID == "dev" {
-		logger.Warn("requestCrypt.currentKid=dev：正在使用开发密钥，生产环境必须更换请求加密密钥",
+	if kid := strings.TrimSpace(c.RequestCrypt.CurrentKID); kid == "dev" || kid == "docker" {
+		logger.Warn("requestCrypt.currentKid 仍为开发/容器默认版本，生产环境必须使用独立生成的请求加密密钥",
 			logger.String("config", "requestCrypt.currentKid"))
 	}
 	if strings.TrimSpace(c.PublicURL) == "" {

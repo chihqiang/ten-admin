@@ -174,3 +174,28 @@ func TestPaymentAdminQueries(t *testing.T) {
 	_, err = service.IntentDetail(context.Background(), 999999)
 	assert.ErrorIs(t, err, payment.ErrIntentNotFound)
 }
+
+// TestRefundIdempotencyRejectsParamChange 验证退款请求号不能改参数复用。
+func TestRefundIdempotencyRejectsParamChange(t *testing.T) {
+	db := adminPaymentTestDB(t)
+	service := adminPaymentTestService(t, db)
+	intent := seedPaidIntent(t, db, "test_biz", 8, 100)
+	other := seedPaidIntent(t, db, "test_biz", 9, 100)
+
+	_, err := service.RecordRefund(context.Background(), payment.PaymentRefundRequest{
+		IntentID: intent.ID, Amount: 40, Reason: "首次退款", RequestID: "refund-conflict",
+	})
+	require.NoError(t, err)
+
+	// 金额变化。
+	_, err = service.RecordRefund(context.Background(), payment.PaymentRefundRequest{
+		IntentID: intent.ID, Amount: 30, Reason: "首次退款", RequestID: "refund-conflict",
+	})
+	assert.ErrorIs(t, err, payment.ErrIdempotencyConflict)
+
+	// 挂到其他支付单。
+	_, err = service.RecordRefund(context.Background(), payment.PaymentRefundRequest{
+		IntentID: other.ID, Amount: 40, Reason: "首次退款", RequestID: "refund-conflict",
+	})
+	assert.ErrorIs(t, err, payment.ErrIdempotencyConflict)
+}

@@ -1,8 +1,13 @@
 package oidc
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,14 +16,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func writeTestKey(t *testing.T, path string) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600))
+}
+
 func TestSignerPublishesPreviousKeys(t *testing.T) {
 	dir := t.TempDir()
 	currentPath := filepath.Join(dir, "current.pem")
 	previousPath := filepath.Join(dir, "previous.pem")
-	_, err := NewLoader("current", "", []Key{{KID: "current", Path: currentPath}}).Load()
-	require.NoError(t, err)
-	_, err = NewLoader("previous", "", []Key{{KID: "previous", Path: previousPath}}).Load()
-	require.NoError(t, err)
+	writeTestKey(t, currentPath)
+	writeTestKey(t, previousPath)
 
 	loader := NewLoader("current", "https://issuer.example.com", []Key{
 		{KID: "current", Path: currentPath},

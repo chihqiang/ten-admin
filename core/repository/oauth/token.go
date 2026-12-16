@@ -148,9 +148,29 @@ func (r *TokenRepository) FindRefreshToken(ctx context.Context, tokenHash string
 	return &token, nil
 }
 
+// FindRefreshTokenByHash 按摘要查询刷新令牌，不限制撤销/轮换/过期状态。
+// 用于重放检测：调用方需要据此吊销整条令牌族。
+func (r *TokenRepository) FindRefreshTokenByHash(ctx context.Context, tokenHash string) (*model.OAuthRefreshToken, error) {
+	var token model.OAuthRefreshToken
+	if err := r.db.WithContext(ctx).Preload("Scopes").
+		Where("token_hash = ?", tokenHash).
+		First(&token).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrTokenInvalid
+		}
+		return nil, fmt.Errorf("oauth: 查询刷新令牌失败: %w", err)
+	}
+	return &token, nil
+}
+
 // RotateRefreshToken 原子轮换刷新令牌。旧令牌重放时吊销整个令牌族。
+//
+// 重放检测不能在发现重放后直接返回错误：GORM 会回滚事务，连同刚写入的
+// revoked_at 一起回滚，导致“吊销令牌族”实际不生效。这里把吊销写入事务并
+// 正常提交，事务结束后再返回 ErrTokenReplay。
 func (r *TokenRepository) RotateRefreshToken(ctx context.Context, oldHash string, next *model.OAuthRefreshToken, scopes []string, now time.Time) (*model.OAuthRefreshToken, error) {
 	var old model.OAuthRefreshToken
+	replay := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("token_hash = ?", oldHash).First(&old).Error; err != nil {
@@ -160,14 +180,11 @@ func (r *TokenRepository) RotateRefreshToken(ctx context.Context, oldHash string
 			return err
 		}
 		if old.RevokedAt != nil || old.RotatedAt != nil {
-			if old.FamilyID != "" {
-				if err := tx.Model(&model.OAuthRefreshToken{}).
-					Where("family_id = ? AND revoked_at IS NULL", old.FamilyID).
-					Update("revoked_at", now).Error; err != nil {
-					return err
-				}
+			if err := r.revokeFamilyTx(tx, old, now); err != nil {
+				return err
 			}
-			return ErrTokenReplay
+			replay = true
+			return nil
 		}
 		if old.ExpiresAt.Before(now) {
 			return ErrTokenInvalid
@@ -179,7 +196,11 @@ func (r *TokenRepository) RotateRefreshToken(ctx context.Context, oldHash string
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return ErrTokenReplay
+			if err := r.revokeFamilyTx(tx, old, now); err != nil {
+				return err
+			}
+			replay = true
+			return nil
 		}
 		next.FamilyID = old.FamilyID
 		if next.FamilyID == "" {
@@ -212,7 +233,23 @@ func (r *TokenRepository) RotateRefreshToken(ctx context.Context, oldHash string
 	if err != nil {
 		return nil, err
 	}
+	if replay {
+		return nil, ErrTokenReplay
+	}
 	return &old, nil
+}
+
+// revokeFamilyTx 是 RevokeFamily 的事务内版本：吊销旧令牌所属的整个令牌族；
+// 没有 family_id 的历史数据退化为只吊销当前令牌。
+func (r *TokenRepository) revokeFamilyTx(tx *gorm.DB, old model.OAuthRefreshToken, now time.Time) error {
+	if old.FamilyID != "" {
+		return tx.Model(&model.OAuthRefreshToken{}).
+			Where("family_id = ? AND revoked_at IS NULL", old.FamilyID).
+			Update("revoked_at", now).Error
+	}
+	return tx.Model(&model.OAuthRefreshToken{}).
+		Where("id = ? AND revoked_at IS NULL", old.ID).
+		Update("revoked_at", now).Error
 }
 
 // RevokeRefreshToken 撤销单个刷新令牌。

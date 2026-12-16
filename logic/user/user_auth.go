@@ -56,6 +56,10 @@ const (
 	maxAvatarLen   = 255
 )
 
+// accountLockIP 是登录失败记录使用的合成 IP。登录锁定按账号聚合，否则
+// 攻击者只要轮换 IP 就能无限重试；真实 IP 维度由登录限流器负责。
+const accountLockIP = "account"
+
 // UserAuthLogic 处理 C 端用户登录、刷新与个人资料。
 type UserAuthLogic struct {
 	db            *gorm.DB
@@ -196,7 +200,14 @@ func (l *UserAuthLogic) Register(ctx context.Context, req *UserRegisterRequest, 
 		Email:    req.Email,
 		Status:   model.StatusEnabled,
 	}
-	if err := l.db.WithContext(ctx).Create(&user).Error; err != nil {
+	// 用户与初始密码历史原子写入，避免注册成功却没有历史记录。
+	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+		return l.passwords.AddUserHistoryTx(tx, user.ID, encoded)
+	})
+	if err != nil {
 		if orm.IsDuplicatedKey(err) {
 			return nil, ErrUserUsernameExists
 		}
@@ -213,7 +224,7 @@ func (l *UserAuthLogic) Login(ctx context.Context, req *UserLoginRequest, meta U
 	if !l.limiter.AllowContext(ctx, "user-login:"+meta.IP) {
 		return nil, ErrLoginRateLimited
 	}
-	if err := l.ensureNotLocked(ctx, req.Username, meta.IP); err != nil {
+	if err := l.ensureNotLocked(ctx, req.Username); err != nil {
 		return nil, err
 	}
 
@@ -222,14 +233,14 @@ func (l *UserAuthLogic) Login(ctx context.Context, req *UserLoginRequest, meta U
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// 用户不存在时也做一次 bcrypt 比较，避免响应时间泄露账号是否存在。
 		l.dummyBcryptMatch(req.Password)
-		l.recordLoginFailure(ctx, req.Username, meta.IP)
+		l.recordLoginFailure(ctx, req.Username)
 		return nil, ErrUserInvalidCredentials
 	}
 	if err != nil {
 		return nil, fmt.Errorf("user-auth: 查询用户失败: %w", err)
 	}
 	if !hash.BcryptMatch(user.Password, req.Password) {
-		l.recordLoginFailure(ctx, req.Username, meta.IP)
+		l.recordLoginFailure(ctx, req.Username)
 		return nil, ErrUserInvalidCredentials
 	}
 	// 旧哈希 cost 偏低时，登录成功后静默升级。
@@ -237,7 +248,7 @@ func (l *UserAuthLogic) Login(ctx context.Context, req *UserLoginRequest, meta U
 	if user.Status != model.StatusEnabled {
 		return nil, ErrUserDisabled
 	}
-	l.resetLoginFailures(ctx, req.Username, meta.IP)
+	l.resetLoginFailures(ctx, req.Username)
 
 	now := time.Now()
 	refreshExpiry := now.Add(l.refreshExpire)
@@ -314,6 +325,9 @@ func (l *UserAuthLogic) Refresh(ctx context.Context, refreshToken, clientIP stri
 		return nil, ErrInvalidRefreshToken
 	}
 	if err != nil {
+		// 轮换已成功，新会话已经存在；后续任何失败都必须撤销它，避免
+		// 客户端拿不到 token 却留下一个可用会话。
+		_ = l.sessions.Revoke(ctx, uid, sid)
 		return nil, fmt.Errorf("user-auth: 查询刷新用户失败: %w", err)
 	}
 	if user.Status != model.StatusEnabled {
@@ -496,14 +510,14 @@ func (l *UserAuthLogic) loginAttemptKey(username string) string {
 }
 
 // ensureNotLocked 检查用户是否仍处于失败锁定期内。
-func (l *UserAuthLogic) ensureNotLocked(ctx context.Context, username, ip string) error {
+func (l *UserAuthLogic) ensureNotLocked(ctx context.Context, username string) error {
 	if l.login.MaxFailures <= 0 {
 		return nil
 	}
 	var attempt model.LoginAttempt
 	err := l.db.WithContext(ctx).
 		First(&attempt, "subject_type = ? AND username = ? AND ip = ?",
-			model.LoginSubjectUser, l.loginAttemptKey(username), ip).Error
+			model.LoginSubjectUser, l.loginAttemptKey(username), accountLockIP).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
@@ -517,7 +531,7 @@ func (l *UserAuthLogic) ensureNotLocked(ctx context.Context, username, ip string
 }
 
 // recordLoginFailure 累计失败次数，达到阈值后锁定账号。
-func (l *UserAuthLogic) recordLoginFailure(ctx context.Context, username, ip string) {
+func (l *UserAuthLogic) recordLoginFailure(ctx context.Context, username string) {
 	if l.login.MaxFailures <= 0 {
 		return
 	}
@@ -540,7 +554,7 @@ func (l *UserAuthLogic) recordLoginFailure(ctx context.Context, username, ip str
 		"updated_at": now,
 	}
 	result := l.db.WithContext(ctx).Model(&model.LoginAttempt{}).
-		Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectUser, key, ip).
+		Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectUser, key, accountLockIP).
 		Updates(updates)
 	if result.Error != nil {
 		logger.WarnCtx(ctx, "user-auth: 更新登录失败次数失败", logger.Err(result.Error))
@@ -548,7 +562,7 @@ func (l *UserAuthLogic) recordLoginFailure(ctx context.Context, username, ip str
 	if result.RowsAffected == 0 {
 		attempt := model.LoginAttempt{
 			SubjectType: model.LoginSubjectUser,
-			Username:    key, IP: ip, Failures: 1, UpdatedAt: now,
+			Username:    key, IP: accountLockIP, Failures: 1, UpdatedAt: now,
 		}
 		if attempt.Failures >= l.login.MaxFailures {
 			attempt.Failures = 0
@@ -557,7 +571,7 @@ func (l *UserAuthLogic) recordLoginFailure(ctx context.Context, username, ip str
 		if err := l.db.WithContext(ctx).Create(&attempt).Error; err != nil {
 			// 并发首次失败会撞复合主键，重试一次原子更新即可。
 			retry := l.db.WithContext(ctx).Model(&model.LoginAttempt{}).
-				Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectUser, key, ip).
+				Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectUser, key, accountLockIP).
 				Updates(updates)
 			if retry.Error != nil {
 				logger.WarnCtx(ctx, "user-auth: 记录登录失败次数失败", logger.Err(retry.Error))
@@ -586,12 +600,12 @@ func (l *UserAuthLogic) cleanupAttempts(ctx context.Context, now time.Time) {
 }
 
 // resetLoginFailures 在登录成功后清除失败记录。
-func (l *UserAuthLogic) resetLoginFailures(ctx context.Context, username, ip string) {
+func (l *UserAuthLogic) resetLoginFailures(ctx context.Context, username string) {
 	if l.login.MaxFailures <= 0 {
 		return
 	}
 	if err := l.db.WithContext(ctx).
-		Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectUser, l.loginAttemptKey(username), ip).
+		Where("subject_type = ? AND username = ? AND ip = ?", model.LoginSubjectUser, l.loginAttemptKey(username), accountLockIP).
 		Delete(&model.LoginAttempt{}).Error; err != nil {
 		logger.WarnCtx(ctx, "user-auth: 清除登录失败记录失败", logger.Err(err))
 	}

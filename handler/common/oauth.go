@@ -15,6 +15,7 @@ import (
 	"chihqiang/ten-admin/core/permission"
 
 	"chihqiang/ten-admin/core/repository/authz"
+	oauthrepo "chihqiang/ten-admin/core/repository/oauth"
 	"chihqiang/ten-admin/core/repository/session"
 	commonlogic "chihqiang/ten-admin/logic/common"
 	"chihqiang/ten-admin/model"
@@ -66,11 +67,7 @@ func (h *OAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 		CodeVerifier: r.Form.Get("code_verifier"), RefreshToken: r.Form.Get("refresh_token"),
 	})
 	if err != nil {
-		if errors.Is(err, commonlogic.ErrInvalidClient) {
-			h.writeOAuthError(w, http.StatusUnauthorized, "invalid_client", err.Error())
-			return
-		}
-		h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant", err.Error())
+		h.writeTokenError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -237,6 +234,29 @@ func (h *OAuthHandler) requestBaseURL(r *http.Request) string {
 		}
 	}
 	return scheme + "://" + r.Host
+}
+
+// writeTokenError 按 RFC 6749 分类映射 /oauth/token 的错误：客户端错误返回
+// 明确的 error 码，数据库等内部错误返回 500 server_error，且都不回显内部
+// 错误文本，避免泄露实现细节。
+func (h *OAuthHandler) writeTokenError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, commonlogic.ErrInvalidClient):
+		w.Header().Set("WWW-Authenticate", `Basic realm="oauth"`)
+		h.writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "客户端认证失败")
+	case errors.Is(err, commonlogic.ErrInvalidGrantType):
+		h.writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "不支持的 grant_type")
+	case errors.Is(err, commonlogic.ErrInvalidScope):
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "请求的 scope 无效")
+	case errors.Is(err, commonlogic.ErrPKCERequired):
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "PKCE 校验失败")
+	case errors.Is(err, oauthrepo.ErrCodeInvalid),
+		errors.Is(err, oauthrepo.ErrTokenInvalid),
+		errors.Is(err, oauthrepo.ErrTokenReplay):
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "授权码或刷新令牌无效")
+	default:
+		h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+	}
 }
 
 func (h *OAuthHandler) writeOAuthError(w http.ResponseWriter, status int, code, description string) {

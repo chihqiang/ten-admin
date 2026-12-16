@@ -145,7 +145,9 @@ func (s *Service) CreateIntent(ctx context.Context, req PaymentIntentRequest) (*
 				token, req.PayerType, req.PayerID).First(&existing).Error
 			if err == nil {
 				// 幂等键必须对应同一组参数；参数变化时不能静默复用旧金额。
-				if existing.Amount != req.Amount || existing.Currency != currency {
+				if existing.Amount != req.Amount || existing.Currency != currency ||
+					existing.BizType != req.BizType || existing.BizID != req.BizID ||
+					existing.PayerType != req.PayerType || existing.PayerID != req.PayerID {
 					return ErrIdempotencyConflict
 				}
 				// 只有仍可支付的意图才复用；过期/关闭/已支付时释放幂等键，重新创建。

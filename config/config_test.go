@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"chihqiang/ten-admin/core/kit"
+	paymentrepo "chihqiang/ten-admin/core/repository/payment"
 )
 
 // newCORSServer 按配置创建带一个 GET 路由的服务器。
@@ -114,6 +115,7 @@ func TestValidateLoginSecurity(t *testing.T) {
 	base := Config{
 		DB:       orm.Config{Driver: orm.DriverSQLite},
 		JWT:      JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour},
+		Payment:  paymentrepo.Config{TokenSecret: "test-payment-secret-at-least-32-bytes"},
 		Security: Security{Password: Password{MinLength: 8}},
 	}
 	require.NoError(t, base.Validate(), "空安全配置表示关闭相关能力")
@@ -147,6 +149,7 @@ func TestValidateTrustedProxies(t *testing.T) {
 	base := Config{
 		DB:       orm.Config{Driver: orm.DriverSQLite},
 		JWT:      JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour},
+		Payment:  paymentrepo.Config{TokenSecret: "test-payment-secret-at-least-32-bytes"},
 		Security: Security{Password: Password{MinLength: 8}},
 	}
 
@@ -161,6 +164,7 @@ func TestValidateAuditRetention(t *testing.T) {
 	base := Config{
 		DB:       orm.Config{Driver: orm.DriverSQLite},
 		JWT:      JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour},
+		Payment:  paymentrepo.Config{TokenSecret: "test-payment-secret-at-least-32-bytes"},
 		Security: Security{Password: Password{MinLength: 8}},
 	}
 
@@ -200,6 +204,8 @@ jwt:
   prevSecret: "old-secret-0123456789012345678901"
   expire: 2h
   issuer: custom
+payment:
+  tokenSecret: "test-payment-secret-at-least-32-bytes"
 redis:
   enabled: true
   addr: "10.0.0.1:6379"
@@ -316,8 +322,9 @@ func TestValidatePasskeyConfig(t *testing.T) {
 
 func TestValidateRejectsWeakAdminPassword(t *testing.T) {
 	cfg := Config{
-		DB:  orm.Config{Driver: orm.DriverSQLite},
-		JWT: JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour},
+		DB:      orm.Config{Driver: orm.DriverSQLite},
+		JWT:     JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour},
+		Payment: paymentrepo.Config{TokenSecret: "test-payment-secret-at-least-32-bytes"},
 	}
 	// 空密码表示库中已有账号、本次不会创建引导管理员，由 seed 决定是否失败。
 	assert.NoError(t, cfg.Validate())
@@ -386,6 +393,7 @@ func TestValidatePublicURL(t *testing.T) {
 	base := Config{
 		DB:       orm.Config{Driver: orm.DriverSQLite},
 		JWT:      JWT{Config: token.Config{Secret: "test-secret-at-least-32-bytes-long"}, Expire: time.Hour},
+		Payment:  paymentrepo.Config{TokenSecret: "test-payment-secret-at-least-32-bytes"},
 		Security: Security{Password: Password{MinLength: 8}},
 	}
 	for _, value := range []string{

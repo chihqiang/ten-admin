@@ -46,19 +46,9 @@ func (s *Service) RecordRefund(ctx context.Context, req PaymentRefundRequest) (*
 	if req.RequestID == "" {
 		return nil, ErrInvalidBiz
 	}
-	if req.Channel == "" {
-		req.Channel = "balance"
-	}
 
 	var refund model.PaymentRefund
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 幂等：同一请求号直接返回已有退款记录。
-		if err := tx.Where("request_id = ?", req.RequestID).First(&refund).Error; err == nil {
-			return nil
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-
 		var intent model.PaymentIntent
 		if err := tx.First(&intent, req.IntentID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -66,6 +56,50 @@ func (s *Service) RecordRefund(ctx context.Context, req PaymentRefundRequest) (*
 			}
 			return err
 		}
+
+		transactionID := req.TransactionID
+		var transaction model.PaymentTransaction
+		if transactionID > 0 {
+			// 指定了交易时必须校验归属与状态，防止把退款挂到其他支付单上。
+			if err := tx.First(&transaction, transactionID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrInvalidBiz
+				}
+				return err
+			}
+			if transaction.IntentID != intent.ID || transaction.Status != model.PaymentTransactionPaid {
+				return ErrInvalidBiz
+			}
+		} else if err := tx.Where("intent_id = ? AND status = ?", intent.ID, model.PaymentTransactionPaid).
+			Order("id DESC").First(&transaction).Error; err == nil {
+			transactionID = transaction.ID
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+
+		channel := strings.TrimSpace(req.Channel)
+		if channel == "" {
+			// 未显式指定渠道时沿用实际支付渠道。没有已支付流水说明数据不可信，
+			// 不能凭空把退款记为 balance 成功。
+			if transaction.ID == 0 {
+				return ErrInvalidBiz
+			}
+			channel = transaction.Channel
+		} else if transaction.ID != 0 && channel != transaction.Channel {
+			return ErrInvalidBiz
+		}
+
+		// 幂等：同一请求号必须对应同一组退款参数，否则说明键被复用。
+		if err := tx.Where("request_id = ?", req.RequestID).First(&refund).Error; err == nil {
+			if refund.IntentID != intent.ID || refund.Amount != req.Amount || refund.Channel != channel ||
+				(req.TransactionID > 0 && refund.TransactionID != req.TransactionID) {
+				return ErrIdempotencyConflict
+			}
+			return nil
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+
 		if intent.Status != model.PaymentIntentPaid &&
 			intent.Status != model.PaymentIntentPartiallyRefunded &&
 			intent.Status != model.PaymentIntentRefunded {
@@ -75,22 +109,13 @@ func (s *Service) RecordRefund(ctx context.Context, req PaymentRefundRequest) (*
 			return ErrInvalidAmount
 		}
 
-		transactionID := req.TransactionID
-		if transactionID <= 0 {
-			var transaction model.PaymentTransaction
-			if err := tx.Where("intent_id = ? AND status = ?", intent.ID, model.PaymentTransactionPaid).
-				Order("id DESC").First(&transaction).Error; err == nil {
-				transactionID = transaction.ID
-			}
-		}
-
 		now := s.now()
 		var refundSuffix [4]byte
 		_, _ = rand.Read(refundSuffix[:])
 		refundNo := "R" + time.Now().Format("20060102150405") + hex.EncodeToString(refundSuffix[:])
 		refund = model.PaymentRefund{
 			RefundNo: refundNo, IntentID: intent.ID, TransactionID: transactionID,
-			Channel: req.Channel, Amount: req.Amount, Reason: strings.TrimSpace(req.Reason),
+			Channel: channel, Amount: req.Amount, Reason: strings.TrimSpace(req.Reason),
 			Status: model.PaymentRefundSucceeded, RequestID: req.RequestID,
 			OperatorType: req.OperatorType, OperatorID: req.OperatorID, SucceededAt: &now,
 		}

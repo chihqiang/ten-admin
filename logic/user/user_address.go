@@ -9,6 +9,7 @@ import (
 
 	"github.com/chihqiang/ten-go/rest"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"chihqiang/ten-admin/core/kit"
 	"chihqiang/ten-admin/model"
@@ -165,6 +166,11 @@ func (l *UserAddressLogic) Create(ctx context.Context, userID int64, req *Create
 
 	var address model.UserAddress
 	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 锁定用户行，串行化同一用户的地址写入，避免并发创建突破数量上限
+		// 或同时产生多个默认地址。
+		if err := l.lockAddressOwner(tx, userID); err != nil {
+			return err
+		}
 		var count int64
 		if err := tx.Model(&model.UserAddress{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
 			return fmt.Errorf("user-address: 查询地址数量失败: %w", err)
@@ -228,6 +234,9 @@ func (l *UserAddressLogic) SetDefault(ctx context.Context, userID, id int64) err
 		return err
 	}
 	err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := l.lockAddressOwner(tx, userID); err != nil {
+			return err
+		}
 		if err := tx.Model(&model.UserAddress{}).Where("user_id = ?", userID).
 			Update("is_default", false).Error; err != nil {
 			return fmt.Errorf("user-address: 重置默认地址失败: %w", err)
@@ -245,6 +254,19 @@ func (l *UserAddressLogic) SetDefault(ctx context.Context, userID, id int64) err
 	return err
 }
 
+// lockAddressOwner 锁定用户行，作为同一用户地址写入的串行化锁。
+func (l *UserAddressLogic) lockAddressOwner(tx *gorm.DB, userID int64) error {
+	var user model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id").First(&user, userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrUserAddressNotFound
+		}
+		return fmt.Errorf("user-address: 锁定用户失败: %w", err)
+	}
+	return nil
+}
+
 // Delete 删除当前用户的收货地址；删除默认地址后自动把最早创建的一条设为默认。
 func (l *UserAddressLogic) Delete(ctx context.Context, userID, id int64) error {
 	address, err := l.Get(ctx, userID, id)
@@ -252,8 +274,16 @@ func (l *UserAddressLogic) Delete(ctx context.Context, userID, id int64) error {
 		return err
 	}
 	return l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(&model.UserAddress{}, id).Error; err != nil {
-			return fmt.Errorf("user-address: 删除地址失败: %w", err)
+		if err := l.lockAddressOwner(tx, userID); err != nil {
+			return err
+		}
+		result := tx.Where("id = ? AND user_id = ?", id, userID).
+			Delete(&model.UserAddress{})
+		if result.Error != nil {
+			return fmt.Errorf("user-address: 删除地址失败: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return ErrUserAddressNotFound
 		}
 		if !address.IsDefault {
 			return nil

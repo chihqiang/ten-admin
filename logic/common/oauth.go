@@ -69,6 +69,9 @@ type OAuthLogic struct {
 
 // NewOAuthLogic 创建 OAuth2 授权逻辑。
 func NewOAuthLogic(core *svc.ServiceContext) *OAuthLogic {
+	// 授权确认令牌使用从 JWT 主密钥派生的独立密钥，避免两类令牌共用同一把
+	// HMAC 密钥；派生是确定性的，多实例之间保持一致。
+	consentKey := sha256.Sum256([]byte("ten-admin/oauth-consent:" + core.Config.JWT.Secret))
 	return &OAuthLogic{
 		db:            core.DB,
 		clients:       oauth.NewClientRepository(core.DB),
@@ -76,7 +79,7 @@ func NewOAuthLogic(core *svc.ServiceContext) *OAuthLogic {
 		consents:      oauth.NewConsentRepository(core.DB),
 		tokens:        oauth.NewTokenRepository(core.DB),
 		signer:        core.OIDCSigner,
-		consentSecret: core.Config.JWT.Secret,
+		consentSecret: base64.RawURLEncoding.EncodeToString(consentKey[:]),
 		now:           time.Now,
 	}
 }
@@ -137,7 +140,9 @@ func (l *OAuthLogic) Authorize(ctx context.Context, req AuthorizeRequest) (*Auth
 	if req.SubjectID <= 0 || !slices.Contains(strings.Fields(client.SubjectTypes), req.SubjectType) {
 		return nil, ErrInvalidSubject
 	}
-	if client.PKCERequired || req.CodeChallenge != "" {
+	// 公共客户端（没有 secret）必须使用 PKCE；否则授权码一旦泄露即可直接
+	// 兑换令牌。历史数据或特殊配置把 pkceRequired 关掉也不能绕过该约束。
+	if client.PKCERequired || client.SecretHash == "" || req.CodeChallenge != "" {
 		if req.CodeChallengeMethod != "S256" || req.CodeChallenge == "" {
 			return nil, ErrPKCERequired
 		}
@@ -494,8 +499,15 @@ func (l *OAuthLogic) refresh(ctx context.Context, client *model.OAuthClient, req
 	}
 	now := l.now()
 	hash := sha256.Sum256([]byte(req.RefreshToken))
-	old, err := l.tokens.FindRefreshToken(ctx, hex.EncodeToString(hash[:]), now)
+	tokenHash := hex.EncodeToString(hash[:])
+	old, err := l.tokens.FindRefreshToken(ctx, tokenHash, now)
 	if err != nil {
+		if !errors.Is(err, oauth.ErrTokenInvalid) {
+			return nil, err
+		}
+		// 已轮换/已撤销的刷新令牌再次出现说明可能发生重放。即使当前查询
+		// 过滤掉了历史令牌，也要回查并吊销整条令牌族。
+		l.revokeReplayedFamily(ctx, tokenHash, now)
 		return nil, oauth.ErrTokenInvalid
 	}
 	if old.ClientID != client.ClientID {
@@ -576,6 +588,20 @@ func (l *OAuthLogic) refresh(ctx context.Context, client *model.OAuthClient, req
 	result.RefreshToken = nextRaw
 	result.IDToken = idToken
 	return result, nil
+}
+
+// revokeReplayedFamily 在发现旧刷新令牌重放时吊销其所属令牌族。
+// 查不到对应令牌说明只是一次随机无效请求，不做任何处理。
+func (l *OAuthLogic) revokeReplayedFamily(ctx context.Context, tokenHash string, now time.Time) {
+	stale, err := l.tokens.FindRefreshTokenByHash(ctx, tokenHash)
+	if err != nil || stale == nil {
+		return
+	}
+	if stale.FamilyID != "" {
+		_ = l.tokens.RevokeFamily(ctx, stale.FamilyID, now)
+		return
+	}
+	_ = l.tokens.RevokeRefreshToken(ctx, tokenHash, now)
 }
 
 // issueTokens 在给定事务中写入刷新令牌与访问令牌，返回含明文令牌的结果。

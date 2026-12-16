@@ -199,13 +199,16 @@ func (l *AttachmentLogic) remove(ctx context.Context, attachment model.Attachmen
 		Where("path = ? AND driver = ? AND id <> ?", attachment.Path, attachment.Driver, attachment.ID).Count(&shared).Error; err != nil {
 		return fmt.Errorf("attachment: 统计共享附件失败: %w", err)
 	}
-	if shared == 0 && l.store != nil {
-		if _, err := l.store.Delete(ctx, attachment.Path); err != nil {
-			return fmt.Errorf("attachment: 删除存储对象失败: %w", err)
-		}
-	}
+	// 先删记录再删对象：对象删除失败最多留下存储垃圾，不会出现
+	// “记录还在、文件已丢”的坏状态。
 	if err := l.db.WithContext(ctx).Delete(&model.Attachment{}, attachment.ID).Error; err != nil {
 		return fmt.Errorf("attachment: 删除附件记录失败: %w", err)
+	}
+	if shared == 0 && l.store != nil {
+		if _, err := l.store.Delete(ctx, attachment.Path); err != nil {
+			logger.WarnCtx(ctx, "attachment: 删除存储对象失败",
+				logger.String("path", attachment.Path), logger.Err(err))
+		}
 	}
 	return nil
 }

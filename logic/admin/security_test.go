@@ -106,17 +106,17 @@ func TestLoginLockout(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidCredentials)
 	}
 
-	// 锁定期内同一 IP 拒绝，其他 IP 不受影响，避免定向锁号。
+	// 锁定按账号生效：换 IP 也不能继续尝试，避免攻击者轮换 IP 定向爆破。
 	_, err := auth.Login(ctx, &LoginRequest{Username: "admin", Password: "admin123"}, "10.0.0.1")
 	assert.ErrorIs(t, err, ErrLoginLocked)
 	_, err = auth.Login(ctx, &LoginRequest{Username: "admin", Password: "admin123"}, "10.0.0.2")
-	require.NoError(t, err, "其他 IP 不应被同一账号的失败次数锁定")
+	assert.ErrorIs(t, err, ErrLoginLocked, "锁定必须按账号而非 IP 聚合")
 
 	// 锁定到期后恢复登录，并清除失败记录。
 	require.NoError(t, database.Model(&model.LoginAttempt{}).
-		Where("username = ? AND ip = ?", "admin", "10.0.0.1").
+		Where("username = ?", "admin").
 		Update("locked_until", time.Now().Add(-time.Second)).Error)
-	_, err = auth.Login(ctx, &LoginRequest{Username: "admin", Password: "admin123"}, "10.0.0.1")
+	_, err = auth.Login(ctx, &LoginRequest{Username: "admin", Password: "admin123"}, "10.0.0.2")
 	require.NoError(t, err)
 
 	var count int64
@@ -134,7 +134,7 @@ func TestLoginLockoutAlsoAppliesToUnknownAccount(t *testing.T) {
 
 	_, err := auth.Login(ctx, &LoginRequest{Username: "ghost", Password: "nope"}, "10.0.0.1")
 	assert.ErrorIs(t, err, ErrInvalidCredentials)
-	_, err = auth.Login(ctx, &LoginRequest{Username: "ghost", Password: "nope"}, "10.0.0.1")
+	_, err = auth.Login(ctx, &LoginRequest{Username: "ghost", Password: "nope"}, "10.0.0.2")
 	assert.ErrorIs(t, err, ErrLoginLocked, "未知账号同样计数，避免枚举")
 }
 

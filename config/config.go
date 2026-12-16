@@ -317,11 +317,12 @@ func (c Config) Validate() error {
 			}
 		}
 	}
-	// 支付 token 与 JWT 使用同一套开发模式开关：生产环境不允许示例密钥。
-	// 空值只出现在未经 conf 默认值填充的直接构造场景；正常加载会被补齐为
-	// 示例密钥，同样命中校验。
-	if !c.JWT.AllowInsecureSecret && c.Payment.TokenSecret != "" {
-		if len(c.Payment.TokenSecret) < 32 || c.Payment.TokenSecret == DefaultPaymentTokenSecret {
+	if !c.JWT.AllowInsecureSecret {
+		// 支付密钥与 JWT 开发模式开关解耦：生产环境即使没有配置支付密钥
+		// 也不能放行，空值同样视为弱密钥。
+		if c.Payment.TokenSecret == "" ||
+			len(c.Payment.TokenSecret) < 32 ||
+			c.Payment.TokenSecret == DefaultPaymentTokenSecret {
 			return ErrWeakPaymentTokenSecret
 		}
 	}

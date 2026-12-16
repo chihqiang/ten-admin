@@ -71,7 +71,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
 /** 用户端 HTTP 客户端。 */
 export class TenClient {
   readonly baseUrl =
-    (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "/api/v1";
+    ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "/api/v1").replace(/\/$/, "");
 
   private refreshing: Promise<RefreshResult> | null = null;
   private unauthorizedHandler: (() => void) | null = null;

@@ -247,12 +247,18 @@ func (s *PasswordLogic) checkUserHistory(ctx context.Context, user *model.User, 
 
 // AddUserHistory 记录一次用户密码历史，用于创建账号时保存初始密码。
 func (s *PasswordLogic) AddUserHistory(ctx context.Context, userID int64, encoded string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return s.AddUserHistoryTx(tx, userID, encoded)
+	})
+}
+
+// AddUserHistoryTx 在调用方事务内记录用户密码历史，保证用户创建与初始
+// 密码历史要么同时成功、要么同时回滚。
+func (s *PasswordLogic) AddUserHistoryTx(tx *gorm.DB, userID int64, encoded string) error {
 	if s.policy.HistoryCount <= 0 {
 		return nil
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return s.addUserHistory(tx, userID, encoded, time.Now())
-	})
+	return s.addUserHistory(tx, userID, encoded, time.Now())
 }
 
 // RehashIfNeeded 在账号登录成功后把低成本哈希升级到当前 cost。

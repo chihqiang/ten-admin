@@ -139,6 +139,10 @@ func (l *OAuthClientLogic) UpdateOAuthClient(ctx context.Context, req *OAuthClie
 		return nil, ErrOAuthClientNotFound
 	}
 	client.Name, client.SubjectTypes = strings.TrimSpace(req.Name), strings.Join(req.SubjectTypes, " ")
+	// 没有 secret 的公共客户端必须开启 PKCE，后台开关不能关闭该约束。
+	if client.SecretHash == "" {
+		req.PKCERequired = true
+	}
 	client.PKCERequired, client.Status = req.PKCERequired, req.Status
 	if err := l.clients.UpdateClient(ctx, client, req.RedirectURIs, req.GrantTypes, req.Scopes); err != nil {
 		return nil, err
