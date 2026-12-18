@@ -42,7 +42,8 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (hydrated && !token) {
-      const redirect = `${pathname}${window.location.search}`;
+      const redirectPath = pathname === ROUTES.home ? ROUTES.dashboard : pathname;
+      const redirect = `${redirectPath}${window.location.search}`;
       router.replace(`${ROUTES.login}?redirect=${encodeURIComponent(redirect)}`);
     }
   }, [hydrated, token, router, pathname]);

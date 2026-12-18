@@ -38,7 +38,8 @@ export function RouteTabs() {
   // 当前路由变化时补一个标签：标题优先取菜单名，其次取路由元数据/路径末段。
   // 超过上限时保留仪表盘并淘汰最旧的标签。
   useEffect(() => {
-    if (!pathname) return;
+    // 根路径只是跳转到仪表盘的中转页，不应生成「首页」标签。
+    if (!pathname || pathname === ROUTES.home) return;
     const menu = findMenu(menus, pathname);
     const title =
       menu?.name ??

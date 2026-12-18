@@ -14,6 +14,7 @@ import {
 import { LoginForm } from "@/components/custom/login/login-form";
 import { ThemeToggle } from "@/theme/theme-toggle";
 import { ROUTES } from "@/types/route";
+import { resolveLoginTarget } from "@/lib/app-path";
 import { useAuthHydrated } from "@/hooks/use-auth-hydrated";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useAuthStore } from "@/lib/stores";
@@ -46,10 +47,7 @@ export default function LoginPage() {
   useEffect(() => {
     if (hydrated && token) {
       const redirect = new URLSearchParams(window.location.search).get("redirect");
-      const target = redirect && redirect.startsWith("/") && !redirect.startsWith("//")
-        ? redirect
-        : ROUTES.dashboard;
-      router.replace(target);
+      router.replace(resolveLoginTarget(redirect));
     }
   }, [hydrated, token, router]);
 

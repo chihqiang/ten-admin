@@ -31,7 +31,7 @@ import {
 } from "@simplewebauthn/browser";
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { REMEMBERED_USERNAME_KEY } from "@/types/auth";
-import { ROUTES } from "@/types/route";
+import { resolveLoginTarget } from "@/lib/app-path";
 import { ApiError } from "@/lib/client";
 import { clearQueryCache } from "@/lib/query-client";
 import { useAuthStore } from "@/lib/stores";
@@ -144,9 +144,7 @@ export function LoginForm({ redirectTo }: { redirectTo?: string } = {}) {
       toast.success("登录成功", { description: "正在进入控制台..." });
     }
     const redirect = new URLSearchParams(window.location.search).get("redirect");
-    const target = redirectTo ?? (redirect && redirect.startsWith("/") && !redirect.startsWith("//")
-      ? redirect
-      : ROUTES.dashboard);
+    const target = redirectTo ?? resolveLoginTarget(redirect);
     router.replace(target);
   };
 
