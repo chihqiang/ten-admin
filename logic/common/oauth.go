@@ -98,7 +98,8 @@ type AuthorizeRequest struct {
 	SubjectType         string
 	SubjectID           int64
 	Consented           bool
-	// ConsentToken 是服务端签发的一次性授权确认令牌，防止客户端直接伪造 consented。
+	// ConsentToken 是服务端签发的短时授权确认令牌，防止客户端直接伪造
+	// consented；令牌在有效期内可用于同一组授权参数的确认。
 	ConsentToken string
 }
 
@@ -230,7 +231,8 @@ func (l *OAuthLogic) Authorize(ctx context.Context, req AuthorizeRequest) (*Auth
 	return &AuthorizeResult{RedirectURL: target.String(), Client: client, Scopes: scopes}, nil
 }
 
-// issueConsentToken 签发短时授权确认令牌，绑定客户端、主体、scope、回调和 state。
+// issueConsentToken 签发短时授权确认令牌，绑定客户端、主体、scope、回调和
+// state；令牌在有效期内可重复确认同一组参数。
 func (l *OAuthLogic) issueConsentToken(req AuthorizeRequest, scopes []string) (string, error) {
 	claims := jwtlib.MapClaims{
 		"iss":      consentTokenIssuer,

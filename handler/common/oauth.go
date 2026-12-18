@@ -93,7 +93,15 @@ func (h *OAuthHandler) ValidateLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.logic.ValidateLogout(r.Context(), req.ClientID, req.PostLogoutRedirectURI); err != nil {
-		h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		// 只返回固定描述，避免把数据库等内部错误文本回显给客户端。
+		switch {
+		case errors.Is(err, commonlogic.ErrInvalidClient):
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "客户端无效")
+		case errors.Is(err, commonlogic.ErrInvalidRedirectURI):
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "回调地址无效")
+		default:
+			h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		}
 		return
 	}
 	h.writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -322,7 +330,24 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		// 已知业务错误返回固定描述，数据库等内部错误返回 server_error，不回显
+		// err.Error() 以免泄露实现细节。
+		switch {
+		case errors.Is(err, commonlogic.ErrInvalidClient):
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "客户端无效")
+		case errors.Is(err, commonlogic.ErrInvalidRedirectURI):
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "回调地址无效")
+		case errors.Is(err, commonlogic.ErrInvalidGrantType):
+			h.writeOAuthError(w, http.StatusBadRequest, "unsupported_response_type", "response_type 无效")
+		case errors.Is(err, commonlogic.ErrInvalidSubject):
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "授权主体无效")
+		case errors.Is(err, commonlogic.ErrPKCERequired):
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "PKCE 校验失败")
+		case errors.Is(err, commonlogic.ErrInvalidScope):
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "scope 无效")
+		default:
+			h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		}
 		return
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{

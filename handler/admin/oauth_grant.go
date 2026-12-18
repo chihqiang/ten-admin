@@ -6,6 +6,7 @@ import (
 
 	"github.com/chihqiang/ten-go/rest"
 
+	"chihqiang/ten-admin/core/httpx"
 	adminlogic "chihqiang/ten-admin/logic/admin"
 )
 
@@ -21,66 +22,102 @@ func NewOAuthGrantHandler(logic *adminlogic.OAuthGrantLogic) *OAuthGrantHandler 
 
 // Consents 处理 GET /api/v1/oauth-consents。
 func (h *OAuthGrantHandler) Consents(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
-	result, err := h.logic.ListConsents(r.Context(), page, size, r.URL.Query().Get("keyword"))
+	operatorID, err := httpx.CurrentUID(r)
 	if err != nil {
-		_ = rest.ErrorJSONCtx(r.Context(), w, err)
+		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	_ = rest.OkJSONCtx(r.Context(), w, result)
+	result, err := h.logic.ListConsents(ctx, operatorID, page, size, r.URL.Query().Get("keyword"))
+	if err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
+		return
+	}
+	_ = rest.OkJSONCtx(ctx, w, result)
 }
 
 // RevokeConsent 处理 DELETE /api/v1/oauth-consents/{id}。
 func (h *OAuthGrantHandler) RevokeConsent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	id, _ := strconv.ParseInt(rest.PathParam(r, "id"), 10, 64)
-	if err := h.logic.RevokeConsent(r.Context(), id); err != nil {
-		_ = rest.ErrorJSONCtx(r.Context(), w, err)
+	operatorID, err := httpx.CurrentUID(r)
+	if err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	_ = rest.OkJSONCtx(r.Context(), w, map[string]bool{"ok": true})
+	if err := h.logic.RevokeConsent(ctx, operatorID, id); err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
+		return
+	}
+	_ = rest.OkJSONCtx(ctx, w, map[string]bool{"ok": true})
 }
 
 // Tokens 处理 GET /api/v1/oauth-tokens。
 func (h *OAuthGrantHandler) Tokens(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
-	result, err := h.logic.ListTokens(r.Context(), page, size, r.URL.Query().Get("keyword"))
+	operatorID, err := httpx.CurrentUID(r)
 	if err != nil {
-		_ = rest.ErrorJSONCtx(r.Context(), w, err)
+		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	_ = rest.OkJSONCtx(r.Context(), w, result)
+	result, err := h.logic.ListTokens(ctx, operatorID, page, size, r.URL.Query().Get("keyword"))
+	if err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
+		return
+	}
+	_ = rest.OkJSONCtx(ctx, w, result)
 }
 
 // RefreshTokens 处理 GET /api/v1/oauth-refresh-tokens。
 func (h *OAuthGrantHandler) RefreshTokens(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
-	result, err := h.logic.ListRefreshTokens(r.Context(), page, size, r.URL.Query().Get("keyword"))
+	operatorID, err := httpx.CurrentUID(r)
 	if err != nil {
-		_ = rest.ErrorJSONCtx(r.Context(), w, err)
+		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	_ = rest.OkJSONCtx(r.Context(), w, result)
+	result, err := h.logic.ListRefreshTokens(ctx, operatorID, page, size, r.URL.Query().Get("keyword"))
+	if err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
+		return
+	}
+	_ = rest.OkJSONCtx(ctx, w, result)
 }
 
 // RevokeRefreshToken 处理 DELETE /api/v1/oauth-refresh-tokens/{id}。
 func (h *OAuthGrantHandler) RevokeRefreshToken(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	id, _ := strconv.ParseInt(rest.PathParam(r, "id"), 10, 64)
-	if err := h.logic.RevokeRefreshToken(r.Context(), id); err != nil {
-		_ = rest.ErrorJSONCtx(r.Context(), w, err)
+	operatorID, err := httpx.CurrentUID(r)
+	if err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	_ = rest.OkJSONCtx(r.Context(), w, map[string]bool{"ok": true})
+	if err := h.logic.RevokeRefreshToken(ctx, operatorID, id); err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
+		return
+	}
+	_ = rest.OkJSONCtx(ctx, w, map[string]bool{"ok": true})
 }
 
 // RevokeToken 处理 DELETE /api/v1/oauth-tokens/{id}。
 func (h *OAuthGrantHandler) RevokeToken(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	id, _ := strconv.ParseInt(rest.PathParam(r, "id"), 10, 64)
-	if err := h.logic.RevokeToken(r.Context(), id); err != nil {
-		_ = rest.ErrorJSONCtx(r.Context(), w, err)
+	operatorID, err := httpx.CurrentUID(r)
+	if err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	_ = rest.OkJSONCtx(r.Context(), w, map[string]bool{"ok": true})
+	if err := h.logic.RevokeToken(ctx, operatorID, id); err != nil {
+		_ = rest.ErrorJSONCtx(ctx, w, err)
+		return
+	}
+	_ = rest.OkJSONCtx(ctx, w, map[string]bool{"ok": true})
 }

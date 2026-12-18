@@ -2,8 +2,10 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
+	"chihqiang/ten-admin/core/repository/authz"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
@@ -67,12 +70,47 @@ type OAuthRefreshTokenView struct {
 
 // OAuthGrantLogic 处理后台用户授权和访问令牌。
 type OAuthGrantLogic struct {
-	db *gorm.DB
+	db    *gorm.DB
+	authz *authz.Authorizer
 }
 
-// NewOAuthGrantLogic 创建授权管理逻辑。
+// NewOAuthGrantLogic 创建授权管理逻辑。core.Authz 用于按数据范围过滤授权主体。
 func NewOAuthGrantLogic(core *svc.ServiceContext) *OAuthGrantLogic {
-	return &OAuthGrantLogic{db: core.DB}
+	return &OAuthGrantLogic{db: core.DB, authz: core.Authz}
+}
+
+// applyScope 按操作者的数据范围限制可见的授权主体；受限管理员只能看到数据
+// 范围内后台账号的授权，C 端用户不属于组织数据范围。
+func (l *OAuthGrantLogic) applyScope(ctx context.Context, operatorID int64, db *gorm.DB) (*gorm.DB, error) {
+	if l.authz == nil {
+		return db, nil
+	}
+	sub, all, err := l.authz.VisibleAccountsQuery(ctx, operatorID)
+	if err != nil {
+		return nil, err
+	}
+	if all {
+		return db, nil
+	}
+	return db.Where("subject_type = ? AND subject_id IN (?)", model.OAuthSubjectAccount, sub), nil
+}
+
+// ensureSubjectInScope 校验授权主体位于操作者的数据范围内；不可见时按不存在处理。
+func (l *OAuthGrantLogic) ensureSubjectInScope(ctx context.Context, operatorID int64, subjectType string, subjectID int64) error {
+	if l.authz == nil {
+		return nil
+	}
+	ids, all, err := l.authz.VisibleAccountIDs(ctx, operatorID)
+	if err != nil {
+		return err
+	}
+	if all {
+		return nil
+	}
+	if subjectType != model.OAuthSubjectAccount || !slices.Contains(ids, subjectID) {
+		return ErrOAuthGrantNotFound
+	}
+	return nil
 }
 
 // withKeyword 让关键词同时匹配客户端 ID、客户端名称和授权主体名。
@@ -92,10 +130,13 @@ func (l *OAuthGrantLogic) withKeyword(db *gorm.DB, keyword string) *gorm.DB {
 	)
 }
 
-// ListConsents 分页查询用户授权。
-func (l *OAuthGrantLogic) ListConsents(ctx context.Context, page, size int, keyword string) (*httpx.PageResult[OAuthConsentView], error) {
+// ListConsents 分页查询操作者数据范围内的用户授权。
+func (l *OAuthGrantLogic) ListConsents(ctx context.Context, operatorID int64, page, size int, keyword string) (*httpx.PageResult[OAuthConsentView], error) {
 	page, size = httpx.NormalizePage(page, size, 20)
-	db := l.db.WithContext(ctx).Model(&model.OAuthConsent{})
+	db, err := l.applyScope(ctx, operatorID, l.db.WithContext(ctx).Model(&model.OAuthConsent{}))
+	if err != nil {
+		return nil, err
+	}
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
 		db = l.withKeyword(db, keyword)
 	}
@@ -133,12 +174,18 @@ func (l *OAuthGrantLogic) ListConsents(ctx context.Context, page, size int, keyw
 	return &httpx.PageResult[OAuthConsentView]{List: list, Page: page, Size: size, Total: total}, nil
 }
 
-// RevokeConsent 撤销用户授权并吊销对应令牌。
-func (l *OAuthGrantLogic) RevokeConsent(ctx context.Context, id int64) error {
+// RevokeConsent 撤销操作者数据范围内的用户授权并吊销对应令牌。
+func (l *OAuthGrantLogic) RevokeConsent(ctx context.Context, operatorID, id int64) error {
 	return l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var consent model.OAuthConsent
 		if err := tx.First(&consent, id).Error; err != nil {
-			return ErrOAuthGrantNotFound
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrOAuthGrantNotFound
+			}
+			return err
+		}
+		if err := l.ensureSubjectInScope(ctx, operatorID, consent.SubjectType, consent.SubjectID); err != nil {
+			return err
 		}
 		now := time.Now()
 		if err := tx.Model(&model.OAuthAccessToken{}).
@@ -155,10 +202,13 @@ func (l *OAuthGrantLogic) RevokeConsent(ctx context.Context, id int64) error {
 	})
 }
 
-// ListTokens 分页查询访问令牌。
-func (l *OAuthGrantLogic) ListTokens(ctx context.Context, page, size int, keyword string) (*httpx.PageResult[OAuthTokenView], error) {
+// ListTokens 分页查询操作者数据范围内的访问令牌。
+func (l *OAuthGrantLogic) ListTokens(ctx context.Context, operatorID int64, page, size int, keyword string) (*httpx.PageResult[OAuthTokenView], error) {
 	page, size = httpx.NormalizePage(page, size, 20)
-	db := l.db.WithContext(ctx).Model(&model.OAuthAccessToken{})
+	db, err := l.applyScope(ctx, operatorID, l.db.WithContext(ctx).Model(&model.OAuthAccessToken{}))
+	if err != nil {
+		return nil, err
+	}
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
 		db = l.withKeyword(db, keyword)
 	}
@@ -211,8 +261,18 @@ func (l *OAuthGrantLogic) ListTokens(ctx context.Context, page, size int, keywor
 	return &httpx.PageResult[OAuthTokenView]{List: list, Page: page, Size: size, Total: total}, nil
 }
 
-// RevokeToken 撤销访问令牌。
-func (l *OAuthGrantLogic) RevokeToken(ctx context.Context, id int64) error {
+// RevokeToken 撤销操作者数据范围内的访问令牌。
+func (l *OAuthGrantLogic) RevokeToken(ctx context.Context, operatorID, id int64) error {
+	var token model.OAuthAccessToken
+	if err := l.db.WithContext(ctx).Select("id", "subject_type", "subject_id").First(&token, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrOAuthGrantNotFound
+		}
+		return err
+	}
+	if err := l.ensureSubjectInScope(ctx, operatorID, token.SubjectType, token.SubjectID); err != nil {
+		return err
+	}
 	result := l.db.WithContext(ctx).Model(&model.OAuthAccessToken{}).
 		Where("id = ? AND revoked_at IS NULL", id).Update("revoked_at", time.Now())
 	if result.Error != nil {
@@ -224,10 +284,13 @@ func (l *OAuthGrantLogic) RevokeToken(ctx context.Context, id int64) error {
 	return nil
 }
 
-// ListRefreshTokens 分页查询刷新令牌。
-func (l *OAuthGrantLogic) ListRefreshTokens(ctx context.Context, page, size int, keyword string) (*httpx.PageResult[OAuthRefreshTokenView], error) {
+// ListRefreshTokens 分页查询操作者数据范围内的刷新令牌。
+func (l *OAuthGrantLogic) ListRefreshTokens(ctx context.Context, operatorID int64, page, size int, keyword string) (*httpx.PageResult[OAuthRefreshTokenView], error) {
 	page, size = httpx.NormalizePage(page, size, 20)
-	db := l.db.WithContext(ctx).Model(&model.OAuthRefreshToken{})
+	db, err := l.applyScope(ctx, operatorID, l.db.WithContext(ctx).Model(&model.OAuthRefreshToken{}))
+	if err != nil {
+		return nil, err
+	}
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
 		db = l.withKeyword(db, keyword)
 	}
@@ -284,8 +347,18 @@ func (l *OAuthGrantLogic) ListRefreshTokens(ctx context.Context, page, size int,
 	return &httpx.PageResult[OAuthRefreshTokenView]{List: list, Page: page, Size: size, Total: total}, nil
 }
 
-// RevokeRefreshToken 撤销刷新令牌。
-func (l *OAuthGrantLogic) RevokeRefreshToken(ctx context.Context, id int64) error {
+// RevokeRefreshToken 撤销操作者数据范围内的刷新令牌。
+func (l *OAuthGrantLogic) RevokeRefreshToken(ctx context.Context, operatorID, id int64) error {
+	var token model.OAuthRefreshToken
+	if err := l.db.WithContext(ctx).Select("id", "subject_type", "subject_id").First(&token, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrOAuthGrantNotFound
+		}
+		return err
+	}
+	if err := l.ensureSubjectInScope(ctx, operatorID, token.SubjectType, token.SubjectID); err != nil {
+		return err
+	}
 	result := l.db.WithContext(ctx).Model(&model.OAuthRefreshToken{}).
 		Where("id = ? AND revoked_at IS NULL", id).Update("revoked_at", time.Now())
 	if result.Error != nil {

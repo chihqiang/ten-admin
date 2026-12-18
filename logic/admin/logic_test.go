@@ -198,6 +198,17 @@ func TestLoginRejectsEmptyFields(t *testing.T) {
 	assert.ErrorIs(t, req.Validate(), ErrInvalidCredentials)
 }
 
+func TestLoginTrimsUsername(t *testing.T) {
+	database := newTestDB(t)
+	account := seedAccount(t, database, "admin", "admin123", model.StatusEnabled)
+	auth := newTestAuthLogic(t, database)
+
+	result, err := auth.Login(context.Background(),
+		&LoginRequest{Username: "  admin  ", Password: "admin123"}, "127.0.0.1")
+	require.NoError(t, err)
+	assert.Equal(t, account.ID, result.Account.ID)
+}
+
 // --- 当前账号与改密 ---
 
 func TestProfileReturnsRolesPermissionsMenus(t *testing.T) {

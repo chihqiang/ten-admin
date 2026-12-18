@@ -112,6 +112,7 @@ type LoginRequest struct {
 
 // Validate 做基础校验。
 func (r *LoginRequest) Validate() error {
+	r.Username = strings.TrimSpace(r.Username)
 	if r.Username == "" || r.Password == "" {
 		return ErrInvalidCredentials
 	}

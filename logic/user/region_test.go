@@ -63,4 +63,9 @@ func TestRegionResolveAddressCodes(t *testing.T) {
 
 	_, _, _, err = regions.ResolveAddressCodes(ctx, "", "110100", "110101")
 	assert.ErrorIs(t, err, ErrRegionAddressInvalid)
+
+	// 停用的行政区划不能再用于新增或修改收货地址。
+	seedRegion(t, regions.db, "110102", "110100", model.RegionLevelDistrict, "西城区", model.StatusDisabled)
+	_, _, _, err = regions.ResolveAddressCodes(ctx, "110000", "110100", "110102")
+	assert.ErrorIs(t, err, ErrRegionAddressInvalid)
 }

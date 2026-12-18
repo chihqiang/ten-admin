@@ -30,6 +30,14 @@ type PaymentRefundRequest struct {
 	Metadata      string
 }
 
+// matchesRecorded 判断已有退款记录是否与本次请求参数一致，用于请求号幂等校验。
+func (r PaymentRefundRequest) matchesRecorded(existing *model.PaymentRefund, channel string) bool {
+	if existing.IntentID != r.IntentID || existing.Amount != r.Amount || existing.Channel != channel {
+		return false
+	}
+	return r.TransactionID <= 0 || existing.TransactionID == r.TransactionID
+}
+
 // Refund 记录一笔业务退款；实际退款由调用方完成。
 func (s *Service) Refund(ctx context.Context, req PaymentRefundRequest) (*model.PaymentRefund, error) {
 	return s.RecordRefund(ctx, req)
@@ -48,6 +56,7 @@ func (s *Service) RecordRefund(ctx context.Context, req PaymentRefundRequest) (*
 	}
 
 	var refund model.PaymentRefund
+	var resolvedChannel string
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var intent model.PaymentIntent
 		if err := tx.First(&intent, req.IntentID).Error; err != nil {
@@ -88,11 +97,11 @@ func (s *Service) RecordRefund(ctx context.Context, req PaymentRefundRequest) (*
 		} else if transaction.ID != 0 && channel != transaction.Channel {
 			return ErrInvalidBiz
 		}
+		resolvedChannel = channel
 
 		// 幂等：同一请求号必须对应同一组退款参数，否则说明键被复用。
 		if err := tx.Where("request_id = ?", req.RequestID).First(&refund).Error; err == nil {
-			if refund.IntentID != intent.ID || refund.Amount != req.Amount || refund.Channel != channel ||
-				(req.TransactionID > 0 && refund.TransactionID != req.TransactionID) {
+			if !req.matchesRecorded(&refund, channel) {
 				return ErrIdempotencyConflict
 			}
 			return nil
@@ -167,6 +176,11 @@ func (s *Service) RecordRefund(ctx context.Context, req PaymentRefundRequest) (*
 			var existing model.PaymentRefund
 			if findErr := s.db.WithContext(ctx).
 				Where("request_id = ?", req.RequestID).First(&existing).Error; findErr == nil {
+				// 并发写入同一请求号时仍要再次核对参数，避免不同参数复用
+				// 请求号却被当作幂等成功返回。
+				if !req.matchesRecorded(&existing, resolvedChannel) {
+					return nil, ErrIdempotencyConflict
+				}
 				return &existing, nil
 			}
 		}

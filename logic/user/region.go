@@ -64,15 +64,17 @@ func (l *RegionLogic) ResolveAddressCodes(ctx context.Context, provinceCode, cit
 		byCode[row.Code] = row
 	}
 	province, ok := byCode[provinceCode]
-	if !ok || province.Level != model.RegionLevelProvince {
+	if !ok || province.Level != model.RegionLevelProvince || province.Status != model.StatusEnabled {
 		return nil, nil, nil, ErrRegionAddressInvalid
 	}
 	city, ok := byCode[cityCode]
-	if !ok || city.Level != model.RegionLevelCity || city.ParentCode != province.Code {
+	if !ok || city.Level != model.RegionLevelCity || city.ParentCode != province.Code ||
+		city.Status != model.StatusEnabled {
 		return nil, nil, nil, ErrRegionAddressInvalid
 	}
 	district, ok := byCode[districtCode]
-	if !ok || district.Level != model.RegionLevelDistrict || district.ParentCode != city.Code {
+	if !ok || district.Level != model.RegionLevelDistrict || district.ParentCode != city.Code ||
+		district.Status != model.StatusEnabled {
 		return nil, nil, nil, ErrRegionAddressInvalid
 	}
 	return &province, &city, &district, nil
