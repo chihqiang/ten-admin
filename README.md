@@ -36,7 +36,7 @@
 
 ```bash
 mkdir -p data/security
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits=2048 -out data/security/dev.pem
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out data/security/dev.pem
 chmod 600 data/security/dev.pem
 ```
 
