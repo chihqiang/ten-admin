@@ -35,10 +35,16 @@ export function StatCard({
 }: StatCardProps) {
   const colors = tones[tone];
   return (
-    <Card className={cn("gap-0 border-t-2 py-3", colors.bar, className)}>
+    <Card
+      className={cn(
+        "gap-0 border-t-2 py-3 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md motion-reduce:hover:translate-y-0",
+        colors.bar,
+        className
+      )}
+    >
       <CardContent className="flex items-center gap-3 px-4">
-        <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", colors.icon)}>
-          <Icon className="size-4" />
+        <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", colors.icon)}>
+          <Icon className="size-4.5" />
         </span>
         <div className="min-w-0">
           <div className="text-muted-foreground truncate text-xs">{title}</div>

@@ -138,9 +138,9 @@ export function SidebarNav({ menus, onNavigate }: SidebarNavProps) {
                 onNavigate?.();
               }}
               className={cn(
-                "hover:bg-accent hover:text-accent-foreground flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+                "hover:bg-accent/70 hover:text-accent-foreground flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all",
                 isMenuActive(pathname, item.menu.path)
-                  ? "bg-primary/10 text-primary font-medium"
+                  ? "bg-primary/10 text-primary shadow-primary/10 font-medium shadow-xs ring-1 ring-primary/15 ring-inset"
                   : "text-muted-foreground"
               )}
             >
@@ -264,10 +264,10 @@ function SidebarLink({
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+        "group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all",
         active
-          ? "bg-primary/10 text-primary font-semibold"
-          : "text-muted-foreground hover:bg-accent hover:text-accent-foreground font-medium"
+          ? "bg-primary/10 text-primary shadow-primary/10 font-semibold shadow-xs ring-1 ring-primary/15 ring-inset"
+          : "text-muted-foreground hover:bg-accent/70 hover:text-accent-foreground font-medium"
       )}
     >
       {iconFor(menu)}

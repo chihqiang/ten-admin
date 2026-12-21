@@ -32,10 +32,10 @@ export function RecentActivity({
           {operations.length === 0 ? (
             <Empty text="暂无操作记录" />
           ) : (
-            <ul className="divide-y">
+            <ul className="-mx-2 divide-y">
               {operations.map((operation) => (
-                <li key={operation.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-                  <div className="bg-muted text-muted-foreground mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg">
+                <li key={operation.id} className="group flex items-start gap-3 rounded-lg px-2 py-3 transition-colors first:pt-2 last:pb-2 hover:bg-muted/40">
+                  <div className="bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors">
                     <ScrollText className="size-3.5" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -72,10 +72,10 @@ export function RecentActivity({
           {logins.length === 0 ? (
             <Empty text="暂无登录记录" />
           ) : (
-            <ul className="divide-y">
+            <ul className="-mx-2 divide-y">
               {logins.map((login) => (
-                <li key={login.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-                  <div className="bg-muted text-muted-foreground mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg">
+                <li key={login.id} className="group flex items-start gap-3 rounded-lg px-2 py-3 transition-colors first:pt-2 last:pb-2 hover:bg-muted/40">
+                  <div className="bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors">
                     <LogIn className="size-3.5" />
                   </div>
                   <div className="min-w-0 flex-1">

@@ -56,20 +56,20 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   useDocumentTitle(pageTitle);
 
   return (
-    <div className="bg-muted/30 min-h-svh lg:grid lg:grid-cols-[16rem_minmax(0,1fr)]">
-      <aside className="bg-background hidden border-r lg:block">
+    <div className="bg-muted/30 relative min-h-svh bg-[radial-gradient(circle_at_top_right,rgba(120,120,120,0.10),transparent_34%)] lg:grid lg:grid-cols-[16.5rem_minmax(0,1fr)]">
+      <aside className="bg-background/80 hidden border-r border-border/70 backdrop-blur-xl lg:block">
         <div className="sticky top-0 h-svh">
           <SidebarContent />
         </div>
       </aside>
 
       <div className="flex min-h-svh min-w-0 flex-col">
-        <header className="bg-background/85 sticky top-0 z-20 flex h-16 items-center gap-3 border-b px-4 backdrop-blur md:px-6">
+        <header className="bg-background/80 sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-border/70 px-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)] backdrop-blur-xl md:gap-3 md:px-6">
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="lg:hidden"
+            className="rounded-lg lg:hidden"
             aria-label="打开导航菜单"
             onClick={() => setMobileOpen(true)}
           >
@@ -79,7 +79,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           <div className="min-w-0 flex-1">
             <Breadcrumb>
               <BreadcrumbList className="text-[13px]">
-                <BreadcrumbItem className="hidden sm:inline-flex">
+                <BreadcrumbItem className="text-muted-foreground hidden sm:inline-flex">
                   <span>控制台</span>
                 </BreadcrumbItem>
                 {trail.map((menu, index) => (
@@ -87,9 +87,9 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                     <BreadcrumbSeparator className={index === 0 ? "hidden sm:block" : "block"} />
                     <BreadcrumbItem>
                       {index === trail.length - 1 ? (
-                        <BreadcrumbPage>{menu.name}</BreadcrumbPage>
+                        <BreadcrumbPage className="font-medium">{menu.name}</BreadcrumbPage>
                       ) : (
-                        <span>{menu.name}</span>
+                        <span className="text-muted-foreground">{menu.name}</span>
                       )}
                     </BreadcrumbItem>
                   </Fragment>
@@ -98,7 +98,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   <Fragment>
                     <BreadcrumbSeparator className="hidden sm:block" />
                     <BreadcrumbItem>
-                      <BreadcrumbPage>{pageTitle}</BreadcrumbPage>
+                      <BreadcrumbPage className="font-medium">{pageTitle}</BreadcrumbPage>
                     </BreadcrumbItem>
                   </Fragment>
                 )}
@@ -107,15 +107,16 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <ThemeToggle />
+          <div className="bg-border mx-0.5 hidden h-5 w-px sm:block" />
           <UserMenu onChangePassword={() => setPasswordOpen(true)} />
         </header>
 
-        <div className="bg-background/90 sticky top-16 z-10 border-b px-4 py-1.5 backdrop-blur md:px-6">
+        <div className="bg-background/70 sticky top-16 z-10 border-b border-border/60 px-4 py-1.5 backdrop-blur-xl md:px-6">
           <RouteTabs />
         </div>
 
-        <main className="w-full min-w-0 flex-1 p-4 md:p-6">
-          <div key={pathname} className="animate-in fade-in-0 duration-200 motion-reduce:animate-none">
+        <main className="w-full min-w-0 flex-1 p-4 md:p-6 lg:p-7">
+          <div key={pathname} className="animate-in fade-in-0 w-full duration-200 motion-reduce:animate-none">
             {children}
           </div>
         </main>
@@ -137,14 +138,14 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const menus = useAuthStore((state) => state.menus);
 
   return (
-    <div className="bg-background flex h-full flex-col">
-      <div className="flex h-16 items-center border-b px-4">
+    <div className="from-background to-muted/30 flex h-full flex-col bg-gradient-to-b">
+      <div className="flex h-16 items-center border-b border-border/70 px-4">
         <Link
           href={ROUTES.dashboard}
           onClick={onNavigate}
-          className="flex items-center gap-2.5"
+          className="group flex items-center gap-2.5"
         >
-          <span className="bg-primary text-primary-foreground flex size-8 items-center justify-center rounded-lg">
+          <span className="bg-primary text-primary-foreground shadow-primary/20 flex size-9 items-center justify-center rounded-xl shadow-sm transition-transform group-hover:scale-[1.03]">
             <GalleryVerticalEnd className="size-4" />
           </span>
           <span className="flex flex-col leading-none">
@@ -154,12 +155,13 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         </Link>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="flex-1 overflow-y-auto px-3 py-4">
         <SidebarNav menus={menus} onNavigate={onNavigate} />
       </div>
 
-      <div className="text-muted-foreground border-t p-3 text-[11px]">
-        Ten Admin · v0.1
+      <div className="text-muted-foreground flex items-center justify-between border-t border-border/70 px-4 py-3 text-[11px]">
+        <span>Ten Admin</span>
+        <span className="bg-muted/60 rounded-full border px-1.5 py-0.5 font-mono text-[10px]">v0.1</span>
       </div>
     </div>
   );
@@ -176,10 +178,16 @@ function UserMenu({ onChangePassword }: { onChangePassword: () => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" className="h-10 gap-2 px-1.5 sm:px-2">
+        <Button
+          type="button"
+          variant="ghost"
+          className="hover:bg-muted/70 h-10 gap-2 rounded-full border border-transparent px-1.5 transition-colors hover:border-border/70 sm:pr-2.5"
+        >
           <Avatar className="size-7">
             {account?.avatar ? <AvatarImage src={account.avatar} alt={displayName} /> : null}
-            <AvatarFallback>{initials}</AvatarFallback>
+            <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">
+              {initials}
+            </AvatarFallback>
           </Avatar>
           <span className="hidden max-w-28 truncate text-sm font-medium sm:inline">
             {displayName}

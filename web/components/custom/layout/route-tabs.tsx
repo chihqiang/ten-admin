@@ -145,10 +145,10 @@ export function RouteTabs() {
             <ContextMenuTrigger asChild>
           <div
             className={cn(
-              "group flex h-8 shrink-0 items-center rounded-lg border text-sm transition-colors",
+              "group flex h-8 shrink-0 items-center rounded-lg border text-sm transition-all",
               active
-                ? "border-primary/20 bg-primary/10 text-primary font-medium"
-                : "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                ? "border-primary/20 bg-primary/10 text-primary shadow-primary/10 font-medium shadow-xs"
+                : "border-transparent text-muted-foreground hover:bg-accent/70 hover:text-accent-foreground"
             )}
           >
             <button
