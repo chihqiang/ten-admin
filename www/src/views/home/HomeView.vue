@@ -4,12 +4,15 @@ import {
   Activity,
   ArrowRight,
   Blocks,
-  CalendarClock,
+  CalendarCheck,
   Check,
   Code2,
+  CreditCard,
   Database,
+  Fingerprint,
   GitBranch,
   Globe2,
+  KeyRound,
   LockKeyhole,
   PanelsTopLeft,
   Server,
@@ -25,26 +28,31 @@ import SiteFooter from "@/components/layout/SiteFooter.vue";
 const capabilities = [
   { icon: Blocks, title: "模块化内核", text: "核心能力按 model / logic / handler 分层，业务模块独立组织，权限、菜单和任务按模块接入。" },
   { icon: ShieldCheck, title: "RBAC 权限", text: "角色、菜单、部门、数据范围一体。按钮级权限码贯穿后端路由和前端渲染。" },
+  { icon: KeyRound, title: "OAuth 2.0 / OIDC", text: "内置授权码 + PKCE、授权确认、客户端管理、令牌轮换与吊销，可作为统一身份提供方接入第三方应用。" },
+  { icon: Fingerprint, title: "Passkey 与登录安全", text: "支持 Passkey 无密码登录，配合登录锁定、限流、图形验证码、密码策略与会话管理保障账号安全。" },
   { icon: PanelsTopLeft, title: "协议化 UI", text: "TenUI 用页面协议描述列表、表单、树和操作，后台页面不必重复手写。" },
-  { icon: Database, title: "多数据库", text: "SQLite / MySQL / PostgreSQL 统一迁移与初始化，适合从单机到生产平滑演进。" },
-  { icon: CalendarClock, title: "任务调度", text: "cron 任务、手动执行、执行历史、Redis 分布式锁和保留策略开箱即用。" },
-  { icon: Activity, title: "审计与可观测", text: "登录日志、操作日志、会话管理、请求 ID 和统一错误结构，问题可追踪。" },
+  { icon: CreditCard, title: "通用支付", text: "支付意图、支付 token、余额支付、交易流水与退款记录一体，内置支付密钥与令牌重放保护。" },
+  { icon: CalendarCheck, title: "会员与签到", text: "C 端会员资料、登录设备、收货地址与资产流水，以及每日签到、连续天数和积分奖励。" },
+  { icon: Database, title: "多数据库", text: "SQLite / MySQL / PostgreSQL 统一迁移与初始化，可选 Redis 支撑缓存、限流与分布式锁。" },
+  { icon: Activity, title: "任务调度与可观测", text: "cron 任务、手动执行与执行历史，配合登录日志、操作日志、在线会话和请求 ID，问题可追踪。" },
 ];
 
 /** 首页技术栈。 */
 const stack = [
-  { name: "Go", desc: "后端与业务模块" },
-  { name: "Vue 3", desc: "用户端与官网" },
-  { name: "Next.js", desc: "管理端" },
+  { name: "Go", desc: "后端、OAuth 2.0 / OIDC" },
+  { name: "Next.js", desc: "管理后台" },
+  { name: "Vue 3", desc: "官网与用户中心" },
   { name: "Tailwind CSS", desc: "统一设计语言" },
-  { name: "Pinia", desc: "用户端状态" },
-  { name: "GORM", desc: "数据访问" },
+  { name: "GORM", desc: "SQLite / MySQL / PostgreSQL" },
+  { name: "Redis", desc: "会话、缓存与分布式锁" },
+  { name: "Passkey", desc: "WebAuthn 无密码登录" },
+  { name: "ten-go", desc: "HTTP、校验与基础组件" },
 ];
 
 /** 接入步骤。 */
 const steps = [
-  { step: "01", title: "启动基础设施", text: "认证、权限、菜单、部门、审计、任务、附件、渠道一次装配。" },
-  { step: "02", title: "按需扩展模块", text: "在核心用户、权限、审计和任务能力之上增加业务模块。" },
+  { step: "01", title: "启动基础设施", text: "认证、权限、菜单、部门、OAuth 2.0、支付、签到、审计、任务、附件与存储一次装配。" },
+  { step: "02", title: "按需扩展模块", text: "在核心账号、权限、审计和任务能力之上增加业务模块。" },
   { step: "03", title: "专注业务本身", text: "后台页面、用户端、定时任务都复用同一套后端能力。" },
 ];
 </script>
@@ -68,14 +76,14 @@ const steps = [
             <div class="tech-label mb-5 text-ink-300">/ build the foundation /</div>
             <div class="badge mx-auto border-ink-200 bg-white text-ink-600 shadow-sm">
               <span class="size-1.5 rounded-full bg-mint-400" />
-              Ten Admin · 持续迭代中
+              OAuth 2.0 · Passkey · 支付 · 会员
             </div>
             <h1 class="mt-7 text-5xl leading-[1.08] font-bold tracking-[-0.045em] sm:text-6xl lg:text-7xl">
               把后台基础设施
               <span class="block bg-gradient-to-r from-ink-900 via-ink-900 to-brand-600 bg-clip-text text-transparent">做成可复用的产品</span>
             </h1>
             <p class="mx-auto mt-6 max-w-2xl text-base leading-8 text-ink-500 sm:text-lg">
-              Go 编写，模块驱动。认证、RBAC、协议化 UI、审计、任务与用户体系已经就位，
+              Go 编写，模块驱动。认证与 RBAC、OAuth 2.0 / OIDC、Passkey、协议化 UI、审计、任务、支付与会员体系已经就位，
               让你从第一天就专注于真正重要的业务。
             </p>
             <div class="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
@@ -90,7 +98,8 @@ const steps = [
             <div class="mt-10 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-ink-400">
               <span class="inline-flex items-center gap-1.5"><Check class="size-3.5 text-brand-500" /> 单仓库交付</span>
               <span class="inline-flex items-center gap-1.5"><Check class="size-3.5 text-brand-500" /> 模块化扩展</span>
-              <span class="inline-flex items-center gap-1.5"><Check class="size-3.5 text-brand-500" /> 前后端类型友好</span>
+              <span class="inline-flex items-center gap-1.5"><Check class="size-3.5 text-brand-500" /> OAuth 2.0 与 Passkey</span>
+              <span class="inline-flex items-center gap-1.5"><Check class="size-3.5 text-brand-500" /> 多数据库支持</span>
             </div>
           </div>
 
@@ -114,6 +123,8 @@ const steps = [
                       <div class="rounded-lg bg-brand-50 px-3 py-2 font-medium text-brand-600">仪表盘</div>
                       <div class="px-3 py-2">账号管理</div>
                       <div class="px-3 py-2">角色权限</div>
+                      <div class="px-3 py-2">开放平台</div>
+                      <div class="px-3 py-2">支付订单</div>
                       <div class="px-3 py-2">会员签到</div>
                       <div class="px-3 py-2">定时任务</div>
                     </div>
@@ -127,7 +138,7 @@ const steps = [
                       <span class="rounded-full border border-mint-400/20 bg-mint-400/10 px-2.5 py-1 text-[10px] text-mint-300">Live</span>
                     </div>
                     <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <div v-for="item in [{ label: '账号', value: '1,284' }, { label: '在线', value: '326' }, { label: '签到', value: '1' }, { label: '任务', value: '12' }]" :key="item.label" class="rounded-lg border border-ink-100 bg-ink-50/60 p-3">
+                      <div v-for="item in [{ label: '账号', value: '1,284' }, { label: '在线会话', value: '326' }, { label: '支付订单', value: '86' }, { label: '定时任务', value: '12' }]" :key="item.label" class="rounded-lg border border-ink-100 bg-ink-50/60 p-3">
                         <div class="text-[10px] text-ink-400">{{ item.label }}</div>
                         <div class="mt-1 text-lg font-semibold">{{ item.value }}</div>
                       </div>
@@ -178,7 +189,7 @@ const steps = [
             <div class="section-kicker"><GitBranch class="size-3.5" /> 架构</div>
             <h2 class="text-3xl font-bold tracking-tight text-ink-900 sm:text-4xl">边界清晰，才能长期维护</h2>
             <p class="mt-4 text-base leading-8 text-ink-500">
-              从入口到业务模块，每一层只做一件事。新增业务是新增模块，而不是继续往核心文件里堆代码。
+              从入口到业务模块，每一层只做一件事。认证、OAuth 2.0、支付与会员能力各司其职，新增业务是新增模块，而不是继续往核心文件里堆代码。
             </p>
             <div class="mt-8 space-y-4">
               <div v-for="item in steps" :key="item.step" class="flex gap-4">
@@ -198,20 +209,20 @@ const steps = [
             <div class="space-y-2 font-mono text-xs leading-6">
               <div v-for="(line, index) in [
                 'main.go           启动装配',
-                '  ├─ bootstrap    Logic / Handler / 任务',
-                '  └─ route        注册 HTTP 路由',
+                '  ├─ svc          服务上下文',
+                '  ├─ route        HTTP 路由',
+                '  └─ task         定时任务',
                 '',
-                'core/tenui        协议化 UI',
-                '  ├─ Manifest     清单与权限',
-                '  ├─ Routes       路由与中间件',
-                '  └─ Tasks        任务同步',
+                'logic/            业务逻辑',
+                '  ├─ admin        后台管理',
+                '  ├─ common       OAuth 2.0 / OIDC',
+                '  └─ user         会员与个人中心',
                 '',
-                'checkin           核心业务模块',
-                '  ├─ model        数据模型',
-                '  ├─ logic        业务规则',
-                '  ├─ handler      HTTP 接口',
-                '  └─ ui           TenUI 协议',
-              ]" :key="index" :class="['rounded px-3 py-1', line.includes('main.go') ? 'bg-brand-50 text-brand-600' : line.startsWith('core') ? 'text-ink-700' : 'text-ink-500']">
+                'core/             内核能力',
+                '  ├─ tenui        协议化 UI',
+                '  ├─ oidc         OIDC 签名器',
+                '  └─ repository   数据访问',
+              ]" :key="index" :class="['rounded px-3 py-1', line.includes('main.go') ? 'bg-brand-50 text-brand-600' : line.startsWith('core') || line.startsWith('logic') ? 'text-ink-700' : 'text-ink-500']">
                 {{ line || " " }}
               </div>
             </div>
@@ -230,7 +241,7 @@ const steps = [
             </div>
             <div class="flex items-center gap-2 text-sm text-ink-500"><Globe2 class="size-4" /> 单仓库 · 多端</div>
           </div>
-          <div class="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div class="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div v-for="item in stack" :key="item.name" class="rounded-xl border border-ink-100 bg-ink-50/50 p-4 transition hover:border-brand-200 hover:bg-white">
               <div class="text-sm font-semibold text-ink-900">{{ item.name }}</div>
               <div class="mt-1 text-xs text-ink-500">{{ item.desc }}</div>
@@ -246,7 +257,7 @@ const steps = [
           <div class="relative">
             <div class="mx-auto grid size-12 place-items-center rounded-2xl bg-brand-600 text-ink-900"><LockKeyhole class="size-5" /></div>
             <h2 class="mt-6 text-3xl font-bold tracking-tight sm:text-4xl">从登录开始，体验完整用户体系</h2>
-            <p class="mx-auto mt-4 max-w-xl text-sm leading-7 text-ink-500">个人资料、安全设置、收货地址和账户资产都在用户中心里。</p>
+            <p class="mx-auto mt-4 max-w-xl text-sm leading-7 text-ink-500">个人资料、Passkey 与登录设备、收货地址、每日签到和账户资产都在用户中心里。</p>
             <div class="mt-8 flex justify-center gap-3">
               <RouterLink to="/login" class="btn-brand px-6 py-3">立即登录 <ArrowRight class="size-4" /></RouterLink>
               <RouterLink to="/register" class="btn-outline px-6 py-3">注册账号</RouterLink>

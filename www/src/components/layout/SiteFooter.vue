@@ -10,7 +10,7 @@ import BrandMark from "@/components/brand/BrandMark.vue";
         <div class="max-w-sm">
           <BrandMark />
           <p class="mt-4 text-sm leading-7 text-ink-500">
-            面向长期维护的 Go 管理后台基础设施。模块化内核、RBAC、协议化 UI，一个仓库完成从脚手架到产品。
+            面向长期维护的 Go 管理后台基础设施。模块化内核、RBAC、OAuth 2.0 / OIDC、Passkey 与协议化 UI，一个仓库完成从脚手架到产品。
           </p>
         </div>
         <div class="grid grid-cols-2 gap-10 text-sm sm:grid-cols-3">
