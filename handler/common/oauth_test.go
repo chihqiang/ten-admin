@@ -128,6 +128,40 @@ func TestValidateLogoutHidesInternalErrors(t *testing.T) {
 	assert.NotContains(t, recorder.Body.String(), "secret-db-error")
 }
 
+func TestAuthorizeOpenIDRequiresOIDC(t *testing.T) {
+	db := newOAuthTestDB(t)
+	require.NoError(t, oauth.NewClientRepository(db).CreateClient(context.Background(), &model.OAuthClient{
+		ClientID: "oidc", Name: "OIDC", SubjectTypes: "account",
+		PKCERequired: true, Status: model.StatusEnabled,
+	}, []string{"https://example.com/callback"},
+		[]string{"authorization_code"}, []string{"openid"}))
+
+	handler := newOAuthTestHandler(db)
+	body := `{"clientId":"oidc","redirectUri":"https://example.com/callback","responseType":"code",` +
+		`"scope":"openid","codeChallenge":"abc","codeChallengeMethod":"S256","state":"s"}`
+	req := authenticatedOAuthRequest(http.MethodPost, "/api/v1/oauth/authorize", body)
+	recorder := httptest.NewRecorder()
+	handler.Authorize(recorder, req)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	var payload map[string]string
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+	assert.Equal(t, "invalid_scope", payload["error"])
+	assert.Equal(t, "OIDC 未启用", payload["error_description"])
+}
+
+func TestTokenErrorMapsOIDCUnavailable(t *testing.T) {
+	handler := &OAuthHandler{}
+	recorder := httptest.NewRecorder()
+	handler.writeTokenError(recorder, commonlogic.ErrOIDCUnavailable)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	var payload map[string]string
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+	assert.Equal(t, "invalid_scope", payload["error"])
+	assert.Equal(t, "OIDC 未启用", payload["error_description"])
+}
+
 func TestValidateLogoutUsesFixedErrorDescription(t *testing.T) {
 	db := newOAuthTestDB(t)
 	seedOAuthTestClient(t, db)

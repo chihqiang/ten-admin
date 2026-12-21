@@ -160,8 +160,13 @@ func (r *ClientRepository) UpdateClient(ctx context.Context, client *model.OAuth
 			seenRedirect[uri] = struct{}{}
 			redirectRows = append(redirectRows, model.OAuthClientRedirectURI{ClientID: client.ClientID, RedirectURI: uri})
 		}
-		if err := tx.Model(client).Association("RedirectURIs").Replace(redirectRows); err != nil {
+		if err := tx.Where("client_id = ?", client.ClientID).Delete(&model.OAuthClientRedirectURI{}).Error; err != nil {
 			return fmt.Errorf("oauth: 保存客户端回调地址失败: %w", err)
+		}
+		if len(redirectRows) > 0 {
+			if err := tx.Create(&redirectRows).Error; err != nil {
+				return fmt.Errorf("oauth: 保存客户端回调地址失败: %w", err)
+			}
 		}
 		grantRows := make([]model.OAuthClientGrantType, 0, len(grantTypes))
 		seenGrant := make(map[string]struct{}, len(grantTypes))
@@ -176,6 +181,14 @@ func (r *ClientRepository) UpdateClient(ctx context.Context, client *model.OAuth
 			seenGrant[grantType] = struct{}{}
 			grantRows = append(grantRows, model.OAuthClientGrantType{ClientID: client.ClientID, GrantType: grantType})
 		}
+		if err := tx.Where("client_id = ?", client.ClientID).Delete(&model.OAuthClientGrantType{}).Error; err != nil {
+			return fmt.Errorf("oauth: 保存客户端 grant_type 失败: %w", err)
+		}
+		if len(grantRows) > 0 {
+			if err := tx.Create(&grantRows).Error; err != nil {
+				return fmt.Errorf("oauth: 保存客户端 grant_type 失败: %w", err)
+			}
+		}
 		rows := make([]model.OAuthClientScope, 0, len(scopes))
 		seen := make(map[string]struct{}, len(scopes))
 		for _, scope := range scopes {
@@ -189,8 +202,13 @@ func (r *ClientRepository) UpdateClient(ctx context.Context, client *model.OAuth
 			seen[scope] = struct{}{}
 			rows = append(rows, model.OAuthClientScope{ClientID: client.ClientID, Scope: scope})
 		}
-		if err := tx.Model(client).Association("Scopes").Replace(rows); err != nil {
+		if err := tx.Where("client_id = ?", client.ClientID).Delete(&model.OAuthClientScope{}).Error; err != nil {
 			return fmt.Errorf("oauth: 保存客户端 scope 失败: %w", err)
+		}
+		if len(rows) > 0 {
+			if err := tx.Create(&rows).Error; err != nil {
+				return fmt.Errorf("oauth: 保存客户端 scope 失败: %w", err)
+			}
 		}
 		return nil
 	})

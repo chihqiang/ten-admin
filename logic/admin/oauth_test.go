@@ -9,10 +9,67 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"chihqiang/ten-admin/core/oidc"
+	"chihqiang/ten-admin/core/permission"
 	"chihqiang/ten-admin/core/repository/oauth"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
 )
+
+// TestListOAuthClientsWithConsent 验证已有授权时列表仍可查询并返回最近授权时间。
+func TestListOAuthClientsWithConsent(t *testing.T) {
+	database := newTestDB(t)
+	ctx := context.Background()
+	require.NoError(t, oauth.NewClientRepository(database).CreateClient(ctx, &model.OAuthClient{
+		ClientID: "demo", Name: "Demo", SubjectTypes: "account", PKCERequired: true, Status: model.StatusEnabled,
+	}, []string{"https://example.com/callback"}, []string{"authorization_code"}, []string{"account:profile"}))
+	require.NoError(t, database.Create(&model.OAuthConsent{
+		SubjectType: model.OAuthSubjectAccount, SubjectID: 1, ClientID: "demo", Scope: "account:profile",
+	}).Error)
+
+	logic := NewOAuthClientLogic(&svc.ServiceContext{DB: database})
+	page, err := logic.ListOAuthClients(ctx, 1, 20)
+	require.NoError(t, err)
+	require.Len(t, page.List, 1)
+	assert.Equal(t, int64(1), page.List[0].ConsentCount)
+	assert.NotEmpty(t, page.List[0].LastAuthAt)
+}
+
+// TestOAuthClientOptionsHideOpenIDWhenOIDCDisabled 验证 OIDC 未启用时不提供 openid 选项。
+func TestOAuthClientOptionsHideOpenIDWhenOIDCDisabled(t *testing.T) {
+	database := newTestDB(t)
+	logic := NewOAuthClientLogic(&svc.ServiceContext{DB: database})
+	assert.NotContains(t, logic.Options(model.OAuthSubjectAccount).Scopes, permission.OAuthScopeOpenID)
+	assert.NotContains(t, logic.Options(model.OAuthSubjectUser).Scopes, permission.OAuthScopeOpenID)
+
+	logic.oidc = &oidc.Signer{}
+	assert.Contains(t, logic.Options(model.OAuthSubjectAccount).Scopes, permission.OAuthScopeOpenID)
+	assert.Contains(t, logic.Options(model.OAuthSubjectUser).Scopes, permission.OAuthScopeOpenID)
+}
+
+// TestCreateOAuthClientRejectsOpenIDWhenOIDCDisabled 验证 OIDC 未启用时拒绝保存 openid scope。
+func TestCreateOAuthClientRejectsOpenIDWhenOIDCDisabled(t *testing.T) {
+	database := newTestDB(t)
+	ctx := context.Background()
+	logic := NewOAuthClientLogic(&svc.ServiceContext{DB: database})
+	newRequest := func() *OAuthClientRequest {
+		return &OAuthClientRequest{
+			ClientID: "oidc-demo-" + fmt.Sprint(time.Now().UnixNano()), Name: "OIDC Demo",
+			RedirectURIs: []string{"https://example.com/callback"},
+			Scopes:       []string{permission.OAuthScopeOpenID},
+			GrantTypes:   []string{"authorization_code"},
+			SubjectTypes: []string{model.OAuthSubjectAccount},
+			PKCERequired: true, Status: model.StatusEnabled,
+		}
+	}
+	_, _, err := logic.CreateOAuthClient(ctx, newRequest())
+	assert.ErrorIs(t, err, ErrOAuthClientOIDCDisabled)
+
+	logic.oidc = &oidc.Signer{}
+	_, secret, err := logic.CreateOAuthClient(ctx, newRequest())
+	require.NoError(t, err)
+	assert.NotEmpty(t, secret)
+}
 
 // TestOAuthCleanupRemovesExpiredTokens 验证分批清理会删除过期令牌并保留有效令牌。
 func TestOAuthCleanupRemovesExpiredTokens(t *testing.T) {

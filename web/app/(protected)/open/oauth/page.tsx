@@ -86,9 +86,31 @@ export default function OAuthClientPage() {
     queryKey: ["oauth-client-options", subjectType],
     queryFn: () => getOAuthClientOptions(subjectType),
   });
-  const visibleScopes = (options.data?.scopes ?? []).filter((item) =>
+  const optionScopes = options.data?.scopes ?? [];
+  const visibleScopes = optionScopes.filter((item) =>
     !scopeSearch.trim() || item.toLowerCase().includes(scopeSearch.trim().toLowerCase())
   );
+  // 运维可能已保存当前不可选的 scope（如 OIDC 停用后的 openid），编辑时仍需展示以便取消勾选。
+  const staleScopes = form.scopes.filter((item) =>
+    !optionScopes.includes(item) && (!scopeSearch.trim() || item.toLowerCase().includes(scopeSearch.trim().toLowerCase()))
+  );
+  const displayedScopes = [...visibleScopes, ...staleScopes];
+
+  /** 新增客户端时默认勾选当前主体可用的全部 scope。 */
+  const applyDefaultScopes = async (nextSubject: string, isEditing: boolean) => {
+    if (isEditing) return;
+    try {
+      const data = await queryClient.fetchQuery({
+        queryKey: ["oauth-client-options", nextSubject],
+        queryFn: () => getOAuthClientOptions(nextSubject),
+      });
+      setForm((prev) => (prev.subjectTypes[0] === nextSubject && prev.scopes.length === 0
+        ? { ...prev, scopes: data.scopes }
+        : prev));
+    } catch {
+      // 可选项加载失败时保持未选择，由用户手动勾选。
+    }
+  };
 
   const save = useMutation({
     mutationFn: async (payload: OAuthClientPayload) => {
@@ -132,6 +154,7 @@ export default function OAuthClientPage() {
     setForm(emptyForm);
     setScopeSearch("");
     setOpen(true);
+    void applyDefaultScopes("account", false);
   };
 
   const openEdit = (item: OAuthClient) => {
@@ -230,14 +253,17 @@ export default function OAuthClientPage() {
                 <Plus className="size-4" /> 添加回调地址
               </Button>
             </div>
-            <div className="grid gap-2"><Label>Subject 类型</Label><div className="flex flex-wrap gap-2">{(options.data?.subjectTypes ?? ["account", "user"]).map((item) => <Button key={item} type="button" size="sm" variant={subjectType === item ? "default" : "outline"} onClick={() => setForm({ ...form, subjectTypes: [item], scopes: [] })}>{item}</Button>)}</div></div>
+            <div className="grid gap-2"><Label>Subject 类型</Label><div className="flex flex-wrap gap-2">{(options.data?.subjectTypes ?? ["account", "user"]).map((item) => <Button key={item} type="button" size="sm" variant={subjectType === item ? "default" : "outline"} onClick={() => {
+                setForm({ ...form, subjectTypes: [item], scopes: [] });
+                void applyDefaultScopes(item, Boolean(editing));
+              }}>{item}</Button>)}</div></div>
             <div className="grid gap-2"><Label>Grant Type</Label><div className="flex flex-wrap gap-2">{(options.data?.grantTypes ?? ["authorization_code"]).map((item) => <Button key={item} type="button" size="sm" variant={form.grantTypes.includes(item) ? "default" : "outline"} onClick={() => setForm({ ...form, grantTypes: toggle(form.grantTypes, item) })}>{item}</Button>)}</div></div>
             <div className="grid gap-2">
               <div className="flex items-center justify-between">
                 <Label>Scope</Label>
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span>已选 {form.scopes.length}</span>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setForm({ ...form, scopes: form.scopes.length === visibleScopes.length ? [] : Array.from(new Set([...form.scopes, ...visibleScopes])) })}>全选</Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setForm({ ...form, scopes: form.scopes.length === displayedScopes.length ? [] : Array.from(new Set([...form.scopes, ...displayedScopes])) })}>全选</Button>
                   <Button type="button" variant="ghost" size="sm" onClick={() => setForm({ ...form, scopes: [] })}>清空</Button>
                 </div>
               </div>
@@ -247,7 +273,7 @@ export default function OAuthClientPage() {
               </div>
               <div className="max-h-52 overflow-y-auto rounded-lg border p-2">
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {visibleScopes.map((item) => {
+                  {displayedScopes.map((item) => {
                     const selected = form.scopes.includes(item);
                     return (
                       <button key={item} type="button" onClick={() => setForm({ ...form, scopes: toggle(form.scopes, item) })}

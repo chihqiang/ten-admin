@@ -171,7 +171,7 @@ func (l *OAuthLogic) Authorize(ctx context.Context, req AuthorizeRequest) (*Auth
 		return nil, consentErr
 	}
 	if l.signer == nil && slices.Contains(scopes, permission.OAuthScopeOpenID) {
-		return nil, ErrInvalidScope
+		return nil, ErrOIDCUnavailable
 	}
 	if !req.Consented {
 		consentToken, err := l.issueConsentToken(req, scopes)

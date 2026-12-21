@@ -32,6 +32,8 @@ var (
 	ErrOAuthClientInvalid = rest.NewStatusError(http.StatusBadRequest, "OAuth 客户端参数不合法")
 	// ErrOAuthClientIDExists 表示 client_id 已存在。
 	ErrOAuthClientIDExists = rest.NewStatusError(http.StatusConflict, "client_id 已存在")
+	// ErrOAuthClientOIDCDisabled 表示未启用 OIDC 时配置了 openid scope。
+	ErrOAuthClientOIDCDisabled = rest.NewStatusError(http.StatusBadRequest, "OIDC 未启用，不能配置 openid scope")
 )
 
 // OAuthClientView 是后台客户端视图。
@@ -274,9 +276,16 @@ func (l *OAuthClientLogic) views(ctx context.Context, clients []model.OAuthClien
 		LastAuth time.Time `gorm:"column:last_auth"`
 	}
 	var lastAuthRows []lastAuthRow
-	if err := l.db.WithContext(ctx).Model(&model.OAuthConsent{}).
-		Select("client_id, MAX(created_at) AS last_auth").Where("client_id IN ?", ids).
-		Group("client_id").Scan(&lastAuthRows).Error; err != nil {
+	// 直接读取 created_at 列以保留其 DATETIME 类型；SQLite 对 MAX(datetime)
+	// 聚合结果按文本返回，扫描到 time.Time 会失败。
+	latestConsents := l.db.WithContext(ctx).Model(&model.OAuthConsent{}).
+		Select("client_id, MAX(created_at) AS max_created_at").
+		Where("client_id IN ?", ids).Group("client_id")
+	if err := l.db.WithContext(ctx).Table(model.TableOAuthConsents+" AS c").
+		Select("c.client_id, c.created_at AS last_auth").
+		Joins("JOIN (?) AS m ON c.client_id = m.client_id AND c.created_at = m.max_created_at", latestConsents).
+		Where("c.client_id IN ?", ids).
+		Scan(&lastAuthRows).Error; err != nil {
 		return nil, err
 	}
 
@@ -341,10 +350,20 @@ func (l *OAuthClientLogic) Options(subjectType string) *OAuthClientOptions {
 	if subjectType != model.OAuthSubjectAccount && subjectType != model.OAuthSubjectUser {
 		subjectType = model.OAuthSubjectAccount
 	}
+	scopes := permission.OAuthScopesForSubject(subjectType)
+	if l.oidc == nil {
+		filtered := make([]string, 0, len(scopes))
+		for _, scope := range scopes {
+			if scope != permission.OAuthScopeOpenID {
+				filtered = append(filtered, scope)
+			}
+		}
+		scopes = filtered
+	}
 	return &OAuthClientOptions{
 		SubjectTypes: []string{model.OAuthSubjectAccount, model.OAuthSubjectUser},
 		GrantTypes:   []string{"authorization_code", "refresh_token"},
-		Scopes:       permission.OAuthScopesForSubject(subjectType),
+		Scopes:       scopes,
 	}
 }
 
@@ -364,8 +383,12 @@ func (l *OAuthClientLogic) validateOAuthClient(req *OAuthClientRequest, creating
 		}
 	}
 	for _, scope := range req.Scopes {
-		if !permission.OAuthScopeAllowed(req.SubjectTypes, strings.TrimSpace(scope)) {
+		scope = strings.TrimSpace(scope)
+		if !permission.OAuthScopeAllowed(req.SubjectTypes, scope) {
 			return ErrOAuthClientInvalid
+		}
+		if scope == permission.OAuthScopeOpenID && l.oidc == nil {
+			return ErrOAuthClientOIDCDisabled
 		}
 	}
 	for _, grant := range req.GrantTypes {

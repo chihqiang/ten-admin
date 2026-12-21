@@ -256,6 +256,8 @@ func (h *OAuthHandler) writeTokenError(w http.ResponseWriter, err error) {
 		h.writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "不支持的 grant_type")
 	case errors.Is(err, commonlogic.ErrInvalidScope):
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "请求的 scope 无效")
+	case errors.Is(err, commonlogic.ErrOIDCUnavailable):
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "OIDC 未启用")
 	case errors.Is(err, commonlogic.ErrPKCERequired):
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "PKCE 校验失败")
 	case errors.Is(err, oauthrepo.ErrCodeInvalid),
@@ -345,6 +347,8 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 			h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "PKCE 校验失败")
 		case errors.Is(err, commonlogic.ErrInvalidScope):
 			h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "scope 无效")
+		case errors.Is(err, commonlogic.ErrOIDCUnavailable):
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "OIDC 未启用")
 		default:
 			h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
 		}
