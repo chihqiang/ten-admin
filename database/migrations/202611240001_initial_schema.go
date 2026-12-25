@@ -14,7 +14,7 @@ var Migration202611240001 = migrate.Migration{
 	Up: func(database *gorm.DB) error {
 		// 迁移显式列出表结构，避免 model 包维护全局模型清单。
 		return database.AutoMigrate(
-			&model.Account{}, &model.Role{}, &model.Menu{}, &model.Dept{},
+			&model.Account{}, &model.Role{}, &model.PermissionGroup{}, &model.Permission{}, &model.Dept{},
 			&model.Session{}, &model.LoginAttempt{},
 			&model.OperationLog{}, &model.LoginLog{},
 			&model.ScheduledTask{}, &model.TaskRun{},
@@ -30,13 +30,13 @@ var Migration202611240001 = migrate.Migration{
 	},
 	Down: func(database *gorm.DB) error {
 		return database.Migrator().DropTable(
-			model.TableAccountRoles, model.TableRoleMenus, model.TableRegions, model.TableUserAddresses,
+			model.TableAccountRoles, model.TableRolePermissions, model.TablePermissions, model.TablePermissionGroups, model.TableRegions, model.TableUserAddresses,
 			model.TableAccountIdentities, model.TablePasswordHistories, model.TableRefreshTokenHistories,
 			model.TableUserPasswordHistories, model.TableUserAssetLogs, model.TableCheckinRecords,
 			model.TableCheckinStats, model.TableUsers,
 			model.TableAttachments, model.TableTaskRuns,
 			model.TableScheduledTasks, model.TableOperationLogs, model.TableLoginLogs,
-			model.TableLoginAttempts, model.TableSessions, model.TableMenus,
+			model.TableLoginAttempts, model.TableSessions,
 			model.TableDepts, model.TableRoles, model.TableAccounts, model.TableChannels,
 			model.TableUserGroups,
 			model.TablePaymentEvents, model.TablePaymentRefunds, model.TablePaymentCallbacks,

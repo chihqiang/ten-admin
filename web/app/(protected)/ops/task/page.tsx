@@ -1,7 +1,6 @@
 "use client";
 
 import { ListPage } from "@/components/common/list-page";
-import { PERMISSIONS } from "@/types/auth";
 import { Suspense, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -99,7 +98,7 @@ function TaskPageContent() {
         <PermissionButton
           type="button"
           size="sm"
-          permission={PERMISSIONS.taskCreate}
+          permission={"system:task:create"}
           onClick={() => {
             setEditingTask(null);
             setFormOpen(true);

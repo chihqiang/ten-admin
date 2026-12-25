@@ -1,31 +1,20 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { ChevronDown, Circle, FolderTree } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { normalizeAppPath } from "@/lib/app-path";
 
-import type { MenuNode } from "@/api/auth";
 import { SearchInput } from "@/components/common/search-input";
-import { isMenuActive } from "@/lib/menu";
+import { isNavActive, ROUTES, type NavNode } from "@/lib/nav";
 import { cn } from "@/lib/utils";
-import { ROUTES, groupIcon, menuIcon } from "@/types/route";
 
 const GROUP_STATE_KEY = "ten-admin-expanded-menus";
 
-function iconFor(menu: MenuNode) {
-  const Icon = menuIcon(menu.icon, menu.path) ?? Circle;
-  return <Icon className="size-4 shrink-0" />;
-}
-
-function groupIconFor(menu: MenuNode, children: MenuNode[]) {
-  const Icon =
-    menuIcon(menu.icon, menu.path) ??
-    groupIcon(menu.path) ??
-    menuIcon(children[0]?.icon, children[0]?.path ?? "") ??
-    FolderTree;
+function iconFor(menu: NavNode) {
+  const Icon = menu.icon;
   return <Icon className="size-4 shrink-0" />;
 }
 
@@ -55,38 +44,36 @@ function readGroupOverrides(): Record<string, boolean> {
   }
 }
 
-interface MenuSearchItem {
-  menu: MenuNode;
+interface NavSearchItem {
+  node: NavNode;
   group: string;
   searchText: string;
 }
 
-function collectSearchItems(menus: MenuNode[], ancestors: string[] = []): MenuSearchItem[] {
-  return menus.flatMap((menu) => {
-    if (menu.status !== 1 || menu.hidden) return [];
-    const nextAncestors = [...ancestors, menu.name];
-    const children = (menu.children ?? []).filter(
-      (child) => child.status === 1 && !child.hidden
-    );
+function collectSearchItems(nodes: NavNode[], ancestors: string[] = []): NavSearchItem[] {
+  return nodes.flatMap((node) => {
+    if (node.hidden) return [];
+    const nextAncestors = [...ancestors, node.name];
+    const children = (node.children ?? []).filter((child) => !child.hidden);
     if (children.length > 0) {
       return collectSearchItems(children, nextAncestors);
     }
-    if (!menu.path) return [];
+    if (!node.path) return [];
     return [{
-      menu,
+      node,
       group: ancestors.join(" / "),
-      searchText: [...nextAncestors, menu.path].join(" ").toLowerCase(),
+      searchText: [...nextAncestors, node.path].join(" ").toLowerCase(),
     }];
   });
 }
 
 interface SidebarNavProps {
-  menus: MenuNode[];
+  nodes: NavNode[];
   onNavigate?: () => void;
 }
 
-/** 左侧菜单导航。 */
-export function SidebarNav({ menus, onNavigate }: SidebarNavProps) {
+/** 左侧导航。 */
+export function SidebarNav({ nodes, onNavigate }: SidebarNavProps) {
   const pathname = normalizeAppPath(usePathname());
   const [query, setQuery] = useState("");
   // 显式展开/收起覆盖自动状态；默认只展开当前页面所在分组。
@@ -105,48 +92,48 @@ export function SidebarNav({ menus, onNavigate }: SidebarNavProps) {
     });
   }, []);
 
-  const searchItems = useMemo(() => collectSearchItems(menus), [menus]);
+  const searchItems = useMemo(() => collectSearchItems(nodes), [nodes]);
   const normalizedQuery = query.trim().toLowerCase();
   const searchResults = normalizedQuery
     ? searchItems.filter((item) => item.searchText.includes(normalizedQuery))
     : [];
 
-  const dashboard = menus
-    .flatMap((menu) => [menu, ...(menu.children ?? [])])
-    .find((menu) => menu.path === ROUTES.dashboard);
+  const dashboard = nodes
+    .flatMap((node) => [node, ...(node.children ?? [])])
+    .find((node) => node.path === ROUTES.dashboard);
 
   return (
     <div className="space-y-4">
       <SearchInput
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="搜索菜单"
-        aria-label="搜索菜单"
+        placeholder="搜索导航"
+        aria-label="搜索导航"
       />
 
       {normalizedQuery ? (
         <div className="space-y-1">
           <p className="text-muted-foreground px-3 py-1 text-xs">
-            {searchResults.length > 0 ? `找到 ${searchResults.length} 个菜单` : "没有匹配的菜单"}
+            {searchResults.length > 0 ? `找到 ${searchResults.length} 个页面` : "没有匹配的页面"}
           </p>
           {searchResults.map((item) => (
             <Link
-              key={item.menu.id}
-              href={item.menu.path}
+              key={item.node.id}
+              href={item.node.path}
               onClick={() => {
                 setQuery("");
                 onNavigate?.();
               }}
               className={cn(
                 "hover:bg-accent/70 hover:text-accent-foreground flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all",
-                isMenuActive(pathname, item.menu.path)
+                isNavActive(pathname, item.node.path)
                   ? "bg-primary/10 text-primary shadow-primary/10 font-medium shadow-xs ring-1 ring-primary/15 ring-inset"
                   : "text-muted-foreground"
               )}
             >
-              {iconFor(item.menu)}
+              {iconFor(item.node)}
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{item.menu.name}</span>
+                <span className="block truncate font-medium">{item.node.name}</span>
                 {item.group ? (
                   <span className="text-muted-foreground block truncate text-[11px]">
                     {item.group}
@@ -164,37 +151,36 @@ export function SidebarNav({ menus, onNavigate }: SidebarNavProps) {
                 概览
               </p>
               <SidebarLink
-                menu={dashboard}
+                node={dashboard}
                 pathname={pathname}
                 onNavigate={onNavigate}
               />
             </div>
           )}
 
-          {menus.map((menu) => {
-            if (menu.path === ROUTES.dashboard) return null;
-            const children = (menu.children ?? []).filter(
+          {nodes.map((node) => {
+            if (node.path === ROUTES.dashboard) return null;
+            const children = (node.children ?? []).filter(
               (child) =>
                 Boolean(child.path) &&
                 child.path !== ROUTES.dashboard &&
-                child.status === 1 &&
                 !child.hidden
             );
 
-            if (children.length === 0 && (menu.children?.length ?? 0) > 0) {
-              // 动态分组可能没有任何可见子菜单，此时不展示空分组。
+            if (children.length === 0 && (node.children?.length ?? 0) > 0) {
+              // 分组可能没有任何可见页面，此时不展示空分组。
               return null;
             }
 
             if (children.length > 0) {
-              const groupKey = String(menu.id);
+              const groupKey = node.id;
               const groupHasActive = children.some((child) =>
-                isMenuActive(pathname, child.path)
+                isNavActive(pathname, child.path)
               );
               const open = groupOverrides[groupKey] ?? groupHasActive;
 
               return (
-                <div key={menu.id} className="space-y-1">
+                <div key={node.id} className="space-y-1">
                   <button
                     type="button"
                     className={cn(
@@ -205,8 +191,8 @@ export function SidebarNav({ menus, onNavigate }: SidebarNavProps) {
                     onClick={() => toggleGroup(groupKey, open)}
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
-                      {groupIconFor(menu, children)}
-                      <span className="truncate">{menu.name}</span>
+                      {iconFor(node)}
+                      <span className="truncate">{node.name}</span>
                     </span>
                     <ChevronDown
                       className={cn(
@@ -220,7 +206,7 @@ export function SidebarNav({ menus, onNavigate }: SidebarNavProps) {
                       {children.map((child) => (
                         <SidebarLink
                           key={child.id}
-                          menu={child}
+                          node={child}
                           pathname={pathname}
                           onNavigate={onNavigate}
                         />
@@ -231,11 +217,11 @@ export function SidebarNav({ menus, onNavigate }: SidebarNavProps) {
               );
             }
 
-            if (!menu.path || menu.status !== 1 || menu.hidden) return null;
+            if (!node.path || node.hidden) return null;
             return (
               <SidebarLink
-                key={menu.id}
-                menu={menu}
+                key={node.id}
+                node={node}
                 pathname={pathname}
                 onNavigate={onNavigate}
               />
@@ -248,19 +234,19 @@ export function SidebarNav({ menus, onNavigate }: SidebarNavProps) {
 }
 
 function SidebarLink({
-  menu,
+  node,
   pathname,
   onNavigate,
 }: {
-  menu: MenuNode;
+  node: NavNode;
   pathname: string;
   onNavigate?: () => void;
 }) {
-  const active = isMenuActive(pathname, menu.path);
+  const active = isNavActive(pathname, node.path);
 
   return (
     <Link
-      href={menu.path}
+      href={node.path}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       className={cn(
@@ -270,8 +256,8 @@ function SidebarLink({
           : "text-muted-foreground hover:bg-accent/70 hover:text-accent-foreground font-medium"
       )}
     >
-      {iconFor(menu)}
-      <span className="truncate">{menu.name}</span>
+      {iconFor(node)}
+      <span className="truncate">{node.name}</span>
     </Link>
   );
 }

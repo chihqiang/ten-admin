@@ -26,7 +26,7 @@ import { useAuthHydrated } from "@/hooks/use-auth-hydrated";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useAuthStore } from "@/lib/stores";
 import { ThemeToggle } from "@/theme/theme-toggle";
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 
 const SCOPE_META: Record<string, { label: string; description: string }> = {
   openid: { label: "身份标识", description: "用于确认你的唯一身份。" },

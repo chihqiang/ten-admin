@@ -2,7 +2,6 @@
 
 import { ListPage } from "@/components/common/list-page";
 import { PageHeader } from "@/components/common/page-header";
-import { PERMISSIONS } from "@/types/auth";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -48,7 +47,7 @@ export default function DeptPage() {
 <PermissionButton
             type="button"
             size="sm"
-            permission={PERMISSIONS.deptCreate}
+            permission={"system:dept:create"}
             onClick={() => openCreate(0)}
           >
             <Plus className="size-4" />

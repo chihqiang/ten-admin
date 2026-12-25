@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 
 export default function HomePage() {
   redirect(ROUTES.dashboard);

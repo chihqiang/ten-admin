@@ -21,7 +21,7 @@ import (
 	"chihqiang/ten-admin/core/crypt"
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
-	"chihqiang/ten-admin/core/oidc"
+	"chihqiang/ten-admin/core/oauth2"
 	"chihqiang/ten-admin/core/repository/asset"
 	"chihqiang/ten-admin/core/repository/auditlog"
 	"chihqiang/ten-admin/core/repository/authz"
@@ -54,7 +54,7 @@ type ServiceContext struct {
 	// OAuthTokenLimiter 是 OAuth token 端点限流器。
 	OAuthTokenLimiter *kit.Limiter
 	// OIDCSigner 是 OIDC id_token 的 RS256 签名器。
-	OIDCSigner *oidc.Signer
+	OIDCSigner *oauth2.OIDCSigner
 
 	// PaymentPublicLimiter 是公开支付页限流器。
 	PaymentPublicLimiter *kit.Limiter
@@ -191,7 +191,7 @@ func NewServiceContext(ctx context.Context, cfg config.Config) (*ServiceContext,
 			cfg.Security.Login.RateLimit, cfg.Security.Login.RateWindow, true)
 	}
 
-	oidcSigner, err := oidc.NewSigner(cfg.Security.OIDC)
+	oidcSigner, err := oauth2.NewOIDCSigner(cfg.Security.OIDC)
 	if err != nil {
 		return nil, fmt.Errorf("svc: 初始化 OIDC 签名失败: %w", err)
 	}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -11,7 +11,7 @@ import {
   GalleryVerticalEnd,
   KeyRound,
   LogOut,
-  Menu as MenuIcon,
+  Menu as MenuToggleIcon,
   UserRound,
 } from "lucide-react";
 
@@ -39,18 +39,20 @@ import { RouteTabs } from "@/components/custom/layout/route-tabs";
 import { ThemeToggle } from "@/theme/theme-toggle";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useLogout } from "@/hooks/use-logout";
-import { ROUTES, routeTitle } from "@/types/route";
-import { findMenuTrail } from "@/lib/menu";
+import { findNavTrail, ROUTES, routeTitle, type NavNode } from "@/lib/nav";
+import { buildVisibleNav } from "@/lib/permissions";
 import { useAuthStore } from "@/lib/stores";
 
 /** 管理台整体布局。 */
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = normalizeAppPath(usePathname());
-  const menus = useAuthStore((state) => state.menus);
+  const permissions = useAuthStore((state) => state.permissions);
+  const isSuper = useAuthStore((state) => state.isSuper);
+  const navNodes = useMemo(() => buildVisibleNav(permissions, isSuper), [permissions, isSuper]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
 
-  const trail = findMenuTrail(menus, pathname);
+  const trail = findNavTrail(navNodes, pathname);
   const pageTitle = trail.at(-1)?.name ?? routeTitle(pathname) ?? "控制台";
 
   useDocumentTitle(pageTitle);
@@ -59,7 +61,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     <div className="bg-muted/30 relative min-h-svh bg-[radial-gradient(circle_at_top_right,rgba(120,120,120,0.10),transparent_34%)] lg:grid lg:grid-cols-[16.5rem_minmax(0,1fr)]">
       <aside className="bg-background/80 hidden border-r border-border/70 backdrop-blur-xl lg:block">
         <div className="sticky top-0 h-svh">
-          <SidebarContent />
+          <SidebarContent nodes={navNodes} />
         </div>
       </aside>
 
@@ -70,10 +72,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             variant="ghost"
             size="icon"
             className="rounded-lg lg:hidden"
-            aria-label="打开导航菜单"
+            aria-label="打开导航"
             onClick={() => setMobileOpen(true)}
           >
-            <MenuIcon className="size-5" />
+            <MenuToggleIcon className="size-5" />
           </Button>
 
           <div className="min-w-0 flex-1">
@@ -82,14 +84,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 <BreadcrumbItem className="text-muted-foreground hidden sm:inline-flex">
                   <span>控制台</span>
                 </BreadcrumbItem>
-                {trail.map((menu, index) => (
-                  <Fragment key={menu.id}>
+                {trail.map((item, index) => (
+                  <Fragment key={item.id}>
                     <BreadcrumbSeparator className={index === 0 ? "hidden sm:block" : "block"} />
                     <BreadcrumbItem>
                       {index === trail.length - 1 ? (
-                        <BreadcrumbPage className="font-medium">{menu.name}</BreadcrumbPage>
+                        <BreadcrumbPage className="font-medium">{item.name}</BreadcrumbPage>
                       ) : (
-                        <span className="text-muted-foreground">{menu.name}</span>
+                        <span className="text-muted-foreground">{item.name}</span>
                       )}
                     </BreadcrumbItem>
                   </Fragment>
@@ -124,8 +126,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
         <SheetContent side="left" className="w-72 p-0">
-          <SheetTitle className="sr-only">导航菜单</SheetTitle>
-          <SidebarContent onNavigate={() => setMobileOpen(false)} />
+          <SheetTitle className="sr-only">导航</SheetTitle>
+          <SidebarContent nodes={navNodes} onNavigate={() => setMobileOpen(false)} />
         </SheetContent>
       </Sheet>
 
@@ -134,9 +136,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
-  const menus = useAuthStore((state) => state.menus);
-
+function SidebarContent({
+  nodes,
+  onNavigate,
+}: {
+  nodes: NavNode[];
+  onNavigate?: () => void;
+}) {
   return (
     <div className="from-background to-muted/30 flex h-full flex-col bg-gradient-to-b">
       <div className="flex h-16 items-center border-b border-border/70 px-4">
@@ -156,7 +162,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-4">
-        <SidebarNav menus={menus} onNavigate={onNavigate} />
+        <SidebarNav nodes={nodes} onNavigate={onNavigate} />
       </div>
 
       <div className="text-muted-foreground flex items-center justify-between border-t border-border/70 px-4 py-3 text-[11px]">

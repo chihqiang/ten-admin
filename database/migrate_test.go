@@ -36,11 +36,11 @@ func TestMigrateUsesTenPrefix(t *testing.T) {
 	require.NoError(t, Migrate(database))
 
 	for _, table := range []string{
-		"ten_accounts", "ten_roles", "ten_menus", "ten_depts",
+		"ten_accounts", "ten_roles", "ten_permissions", "ten_permission_groups", "ten_depts",
 		"ten_sessions", "ten_login_attempts", "ten_operation_logs", "ten_login_logs",
 		"ten_scheduled_tasks", "ten_task_runs", "ten_attachments", "ten_password_histories",
 		"ten_refresh_token_histories", "ten_account_identities", "ten_regions", "ten_user_addresses", "ten_channels", "ten_schema_migrations",
-		"ten_account_roles", "ten_role_menus",
+		"ten_account_roles", "ten_role_permissions",
 	} {
 		assert.True(t, database.Migrator().HasTable(table), "缺少表 %s", table)
 	}
@@ -81,7 +81,9 @@ func TestRollbackLastDropsSchema(t *testing.T) {
 	assert.False(t, database.Migrator().HasTable("ten_channels"))
 	assert.False(t, database.Migrator().HasTable("ten_regions"))
 	assert.False(t, database.Migrator().HasTable("ten_accounts"))
-	assert.False(t, database.Migrator().HasTable("ten_role_menus"))
+	assert.False(t, database.Migrator().HasTable("ten_role_permissions"))
+	assert.False(t, database.Migrator().HasTable("ten_permissions"))
+	assert.False(t, database.Migrator().HasTable("ten_permission_groups"))
 	assert.False(t, database.Migrator().HasTable("ten_refresh_token_histories"))
 	assert.False(t, database.Migrator().HasTable("ten_account_identities"))
 

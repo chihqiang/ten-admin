@@ -18,8 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/kit"
-	"chihqiang/ten-admin/core/oidc"
-	"chihqiang/ten-admin/core/permission"
+	"chihqiang/ten-admin/core/oauth2"
 	"chihqiang/ten-admin/core/repository/oauth"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
@@ -62,7 +61,7 @@ type OAuthLogic struct {
 	codes         *oauth.AuthorizationCodeRepository
 	consents      *oauth.ConsentRepository
 	tokens        *oauth.TokenRepository
-	signer        *oidc.Signer
+	signer        *oauth2.OIDCSigner
 	consentSecret string
 	now           func() time.Time
 }
@@ -170,7 +169,7 @@ func (l *OAuthLogic) Authorize(ctx context.Context, req AuthorizeRequest) (*Auth
 	case !errors.Is(consentErr, oauth.ErrConsentNotFound):
 		return nil, consentErr
 	}
-	if l.signer == nil && slices.Contains(scopes, permission.OAuthScopeOpenID) {
+	if l.signer == nil && slices.Contains(scopes, oauth2.OAuthScopeOpenID) {
 		return nil, ErrOIDCUnavailable
 	}
 	if !req.Consented {
@@ -777,15 +776,15 @@ func (l *OAuthLogic) idToken(ctx context.Context, clientID, subjectType string, 
 	default:
 		return "", oauth.ErrTokenInvalid
 	}
-	for _, claim := range permission.OAuthClaimsFor(subjectType, scopes) {
+	for _, claim := range oauth2.OAuthClaimsFor(subjectType, scopes) {
 		switch claim.Source {
-		case permission.OAuthClaimSourceUsername:
+		case oauth2.OAuthClaimSourceUsername:
 			claims[claim.Claim] = username
-		case permission.OAuthClaimSourceNickname:
+		case oauth2.OAuthClaimSourceNickname:
 			claims[claim.Claim] = nickname
-		case permission.OAuthClaimSourceEmail:
+		case oauth2.OAuthClaimSourceEmail:
 			claims[claim.Claim] = email
-		case permission.OAuthClaimSourcePhone:
+		case oauth2.OAuthClaimSourcePhone:
 			claims[claim.Claim] = phone
 		}
 	}
@@ -837,7 +836,7 @@ func (l *OAuthLogic) UserInfo(ctx context.Context, rawToken string) (*UserInfo, 
 	default:
 		return nil, oauth.ErrTokenInvalid
 	}
-	for _, claim := range permission.OAuthClaimsFor(token.SubjectType, scopeValues) {
+	for _, claim := range oauth2.OAuthClaimsFor(token.SubjectType, scopeValues) {
 		switch claim.Claim {
 		case "preferred_username":
 			info.Username = username

@@ -1,10 +1,10 @@
 /**
  * 角色与数据范围 API。
  *
- * 角色是权限与数据范围的载体：菜单决定可访问页面/操作，数据范围决定可见数据。
+ * 角色是权限与数据范围的载体：权限决定可访问的接口与操作，数据范围决定可见数据。
  */
 
-import type { MenuOption } from "@/api/menus";
+import type { PermissionOption } from "@/api/permissions";
 import { client } from "@/lib/client";
 import type { PageResult } from "@/lib/client";
 
@@ -62,8 +62,8 @@ export interface RoleItem {
   status: number;
   /** 数据范围。 */
   dataScope: DataScope;
-  /** 已授权的菜单。 */
-  menus?: MenuOption[];
+  /** 已授权的权限。 */
+  permissions?: Pick<PermissionOption, "id" | "code" | "name" | "sort" | "status">[];
   /** 创建时间。 */
   createdAt: string;
   /** 更新时间。 */
@@ -92,8 +92,8 @@ export interface CreateRolePayload {
   remark: string;
   /** 状态：0 禁用，1 启用。 */
   status: number;
-  /** 初始授权的菜单 ID 列表。 */
-  menuIds: number[];
+  /** 初始授权的权限 ID 列表。 */
+  permissionIds: number[];
   /** 数据范围。 */
   dataScope: DataScope;
 }
@@ -108,8 +108,8 @@ export interface UpdateRolePayload {
   status: number;
   /** 数据范围。 */
   dataScope: DataScope;
-  /** 菜单 ID 列表；不传表示不修改。 */
-  menuIds?: number[];
+  /** 权限 ID 列表；不传表示不修改。 */
+  permissionIds?: number[];
 }
 
 /** 角色分页结果。 */
@@ -145,7 +145,7 @@ export function deleteRole(id: number) {
   return client.delete<{ ok: boolean }>(`roles/${id}`);
 }
 
-/** 覆盖角色菜单授权。 */
-export function assignRoleMenus(id: number, menuIds: number[]) {
-  return client.put<{ ok: boolean }>(`roles/${id}/menus`, { menuIds });
+/** 覆盖角色权限授权。 */
+export function assignRolePermissions(id: number, permissionIds: number[]) {
+  return client.put<{ ok: boolean }>(`roles/${id}/permissions`, { permissionIds });
 }

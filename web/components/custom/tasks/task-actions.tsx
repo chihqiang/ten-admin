@@ -1,6 +1,5 @@
 "use client";
 
-import { PERMISSIONS } from "@/types/auth";
 import { History, Pause, Pencil, Play, Power, Trash2 } from "lucide-react";
 
 import type { ScheduledTask } from "@/api/tasks";
@@ -18,9 +17,9 @@ interface TaskActionsProps {
 }
 
 export function TaskActions({ task, onRun, onToggleStatus, onShowRuns, onEdit, onDelete }: TaskActionsProps) {
-  const canRun = usePermission(PERMISSIONS.taskRun);
-  const canUpdate = usePermission(PERMISSIONS.taskUpdate);
-  const canDelete = usePermission(PERMISSIONS.taskDelete);
+  const canRun = usePermission("system:task:run");
+  const canUpdate = usePermission("system:task:update");
+  const canDelete = usePermission("system:task:delete");
   const actions: RowAction[] = [];
   if (canRun) actions.push({ label: "立即执行", icon: Play, onClick: () => onRun(task) });
   actions.push({ label: "执行记录", icon: History, onClick: () => onShowRuns(task) });

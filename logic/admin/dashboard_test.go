@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"chihqiang/ten-admin/config"
-	"chihqiang/ten-admin/core/permission"
 	"chihqiang/ten-admin/core/repository/authz"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
@@ -34,9 +33,6 @@ func TestDashboardSummaryAndSystem(t *testing.T) {
 	_ = seedAccount(t, database, "disabled", "disabled123", model.StatusDisabled)
 	require.NoError(t, database.Create(&model.Role{Code: "viewer", Name: "只读", Status: model.StatusEnabled}).Error)
 	require.NoError(t, database.Create(&model.Dept{Name: "总部", Status: model.StatusEnabled}).Error)
-	require.NoError(t, database.Create(&model.Menu{
-		Name: "仪表盘", Permission: "dashboard:test", Type: model.MenuTypeMenu, Status: model.StatusEnabled,
-	}).Error)
 	require.NoError(t, database.Create(&model.Attachment{
 		Name: "a.png", Path: "a.png", URL: "/uploads/a.png", Driver: "local",
 		Mime: "image/png", Size: 1, Hash: "hash",
@@ -78,7 +74,6 @@ func TestDashboardSummaryAndSystem(t *testing.T) {
 	assert.Equal(t, int64(1), summary.Accounts.Disabled)
 	assert.Equal(t, int64(1), summary.Roles)
 	assert.Equal(t, int64(1), summary.Depts)
-	assert.Equal(t, int64(1), summary.Menus)
 	assert.Equal(t, int64(1), summary.Attachments)
 	assert.Equal(t, int64(1), summary.Tasks.Total)
 	assert.Equal(t, int64(1), summary.Tasks.Enabled)
@@ -110,18 +105,16 @@ func TestDashboardSummaryRespectsDataScope(t *testing.T) {
 	database := newTestDB(t)
 	ctx := context.Background()
 
-	opMenu := model.Menu{
-		Name: "操作日志", Permission: permission.AuditOperationList,
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
+	opPermission := model.Permission{
+		Name: "操作日志", Code: "system:audit:operation:list", Status: model.StatusEnabled,
 	}
-	loginMenu := model.Menu{
-		Name: "登录日志", Permission: permission.AuditLoginList,
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
+	loginPermission := model.Permission{
+		Name: "登录日志", Code: "system:audit:login:list", Status: model.StatusEnabled,
 	}
-	require.NoError(t, database.Create(&opMenu).Error)
-	require.NoError(t, database.Create(&loginMenu).Error)
+	require.NoError(t, database.Create(&opPermission).Error)
+	require.NoError(t, database.Create(&loginPermission).Error)
 
-	operator, _ := seedRoleAccount(t, database, "operator", "dept", opMenu, loginMenu)
+	operator, _ := seedRoleAccount(t, database, "operator", "dept", opPermission, loginPermission)
 	deptA := seedDept(t, database, 0, "研发部")
 	deptB := seedDept(t, database, 0, "销售部")
 	require.NoError(t, database.Model(&operator).Update("dept_id", deptA.ID).Error)

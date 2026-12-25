@@ -30,8 +30,8 @@ func TestRequestFieldLengthLimits(t *testing.T) {
 	_, err = depts.Create(ctx, operator.ID, &CreateDeptRequest{Name: tooLong})
 	assert.ErrorIs(t, err, ErrFieldTooLong)
 
-	menus := newTestMenuLogic(t, database)
-	_, err = menus.Create(ctx, operator.ID, &CreateMenuRequest{Name: tooLong, Type: 1})
+	permissions := newTestPermissionLogic(t, database)
+	_, err = permissions.Create(ctx, &CreatePermissionRequest{Code: "custom:long", Name: tooLong})
 	assert.ErrorIs(t, err, ErrFieldTooLong)
 
 	tasks, _ := newTestTaskLogic(t)

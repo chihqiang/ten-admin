@@ -6,7 +6,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { PERMISSIONS } from "@/types/auth";
 import { ApiError } from "@/lib/client";
 import { deleteChannel, listChannels, updateChannel } from "@/api/channels";
 import type { ChannelItem } from "@/api/channels";
@@ -25,8 +24,8 @@ import { usePermission } from "@/hooks/use-permission";
 /** 渠道管理页面。 */
 export default function ChannelPage() {
   const queryClient = useQueryClient();
-  const canUpdate = usePermission(PERMISSIONS.channelUpdate);
-  const canDelete = usePermission(PERMISSIONS.channelDelete);
+  const canUpdate = usePermission("system:channel:update");
+  const canDelete = usePermission("system:channel:delete");
   const [search, setSearch] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ChannelItem | null>(null);
@@ -80,7 +79,7 @@ export default function ChannelPage() {
     <ListPage
       header={(
       <PageHeader title="渠道管理" refreshing={query.isFetching} onRefresh={() => void query.refetch()}>
-        <PermissionButton permission={PERMISSIONS.channelCreate} size="sm" onClick={openCreate}>
+        <PermissionButton permission={"system:channel:create"} size="sm" onClick={openCreate}>
           <Plus className="size-4" /> 新增渠道
         </PermissionButton>
       </PageHeader>

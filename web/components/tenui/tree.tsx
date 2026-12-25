@@ -230,7 +230,7 @@ export function TenUITree({ node }: TenUITreeProps) {
   );
 }
 
-/** 根据协议操作类型渲染菜单式图标。 */
+/** 根据协议操作类型渲染操作图标。 */
 function ActionIcon({ type }: { type: string }) {
   if (type === "create-child") return <Plus className="size-4" />;
   if (type === "edit") return <Pencil className="size-4" />;

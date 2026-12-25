@@ -18,7 +18,6 @@ import { UserGroupFormDialog } from "@/components/custom/users/user-group-form-d
 import { UserGroupTable } from "@/components/custom/users/user-group-table";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { PERMISSIONS } from "@/types/auth";
 
 const groupSearchParams = {
   page: parseAsInteger.withDefault(1),
@@ -68,7 +67,7 @@ function UserGroupContent() {
 <PermissionButton
             type="button"
             size="sm"
-            permission={PERMISSIONS.userGroupCreate}
+            permission={"system:user-group:create"}
             onClick={() => {
               setEditingGroup(null);
               setFormOpen(true);

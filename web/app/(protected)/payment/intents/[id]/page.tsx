@@ -8,7 +8,6 @@ import { ArrowLeft } from "lucide-react";
 import { getPaymentIntent } from "@/api/payment";
 import { PermissionButton } from "@/components/common/permission-button";
 import { RefundPaymentDialog } from "@/components/custom/payment/refund-payment-dialog";
-import { PERMISSIONS } from "@/types/auth";
 import { ListPage } from "@/components/common/list-page";
 import { PageHeader } from "@/components/common/page-header";
 import { PaymentStatusBadge } from "@/components/custom/payment/payment-status";
@@ -49,7 +48,7 @@ export default function PaymentIntentDetailPage() {
           <Link href="/payment/intents" className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm"><ArrowLeft className="size-4" /> 返回支付意图</Link>
           <PageHeader title="支付详情" description={intent?.intentNo} refreshing={query.isFetching} onRefresh={() => void query.refetch()}>
             {intent && (intent.status === "paid" || intent.status === "partially_refunded") ? (
-              <PermissionButton type="button" size="sm" variant="destructive" permission={PERMISSIONS.paymentRefundCreate} onClick={() => setRefundOpen(true)}>发起退款</PermissionButton>
+              <PermissionButton type="button" size="sm" variant="destructive" permission={"payment:refund:create"} onClick={() => setRefundOpen(true)}>发起退款</PermissionButton>
             ) : null}
           </PageHeader>
         </div>

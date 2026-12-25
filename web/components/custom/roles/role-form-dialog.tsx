@@ -9,7 +9,6 @@ import { toast } from "sonner";
 import { z } from "zod";
 
 import { createRole, updateRole, DataScope, dataScopeOptions, type RoleItem } from "@/api/roles";
-import { flattenMenuOptions } from "@/api/menus";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,7 +35,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { LazyMenuTreeSelect } from "@/components/custom/roles/lazy-menu-tree-select";
+import { PermissionSelect } from "@/components/custom/roles/permission-select";
 import { ApiError } from "@/lib/client";
 
 function buildSchema(isCreate: boolean) {
@@ -47,7 +46,7 @@ function buildSchema(isCreate: boolean) {
       remark: z.string(),
       status: z.string(),
       dataScope: z.string(),
-      menuIds: z.array(z.number()),
+      permissionIds: z.array(z.number()),
     })
     .superRefine((values, ctx) => {
       if (isCreate && !values.code) {
@@ -71,7 +70,7 @@ function defaultValues(role: RoleItem | null): FormValues {
     remark: role?.remark ?? "",
     status: String(role?.status ?? 1),
     dataScope: role?.dataScope ?? DataScope.Self,
-    menuIds: flattenMenuOptions(role?.menus ?? []).map((menu) => menu.id),
+    permissionIds: (role?.permissions ?? []).map((item) => item.id),
   };
 }
 
@@ -106,7 +105,7 @@ export function RoleFormDialog({
         name: values.name,
         remark: values.remark,
         status: Number(values.status),
-        menuIds: values.menuIds,
+        permissionIds: values.permissionIds,
         dataScope: values.dataScope as DataScope,
       });
     },
@@ -123,22 +122,23 @@ export function RoleFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-2xl">
+        <DialogHeader className="shrink-0">
           <DialogTitle>{isCreate ? "新增角色" : "编辑角色"}</DialogTitle>
           <DialogDescription>
             {isCreate
-              ? "角色编码创建后不可修改，菜单权限可在创建后继续调整。"
-              : "修改角色基础信息与数据范围，菜单权限使用“分配菜单”。"}
+              ? "角色编码创建后不可修改，权限可在创建后继续调整。"
+              : "修改角色基础信息与数据范围，权限使用“分配权限”。"}
           </DialogDescription>
         </DialogHeader>
 
         <Form {...form}>
           <form
-            className="space-y-4"
+            className="flex min-h-0 flex-1 flex-col gap-4"
             onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
             noValidate
           >
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 control={form.control}
@@ -237,22 +237,19 @@ export function RoleFormDialog({
             {isCreate ? (
               <FormField
                 control={form.control}
-                name="menuIds"
+                name="permissionIds"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>菜单权限</FormLabel>
-                    {/* 新建角色时用懒加载菜单树，避免一次拉取全量菜单。 */}
-                    <LazyMenuTreeSelect
-                      value={field.value}
-                      onChange={field.onChange}
-                    />
+                    <FormLabel>权限</FormLabel>
+                    <PermissionSelect value={field.value} onChange={field.onChange} />
                     <FormMessage />
                   </FormItem>
                 )}
               />
             ) : null}
+            </div>
 
-            <DialogFooter className="pt-2">
+            <DialogFooter className="shrink-0 pt-2">
               <Button
                 type="button"
                 variant="outline"

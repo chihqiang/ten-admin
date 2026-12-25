@@ -3,7 +3,6 @@
 import { Suspense } from "react";
 import { ScrollText } from "lucide-react";
 
-import { PERMISSIONS } from "@/types/auth";
 import { OperationLogTable } from "@/components/custom/security/operation-log";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,7 +17,7 @@ export default function OperationLogPage() {
 }
 
 function OperationLogContent() {
-  const canRead = usePermission(PERMISSIONS.auditOperationList);
+  const canRead = usePermission("system:audit:operation:list");
 
   if (!canRead) {
     return (

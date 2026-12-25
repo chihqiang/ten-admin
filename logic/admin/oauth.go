@@ -16,8 +16,7 @@ import (
 
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
-	"chihqiang/ten-admin/core/oidc"
-	"chihqiang/ten-admin/core/permission"
+	"chihqiang/ten-admin/core/oauth2"
 	oauthrepo "chihqiang/ten-admin/core/repository/oauth"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
@@ -71,7 +70,7 @@ type OAuthClientRequest struct {
 type OAuthClientLogic struct {
 	db      *gorm.DB
 	clients *oauthrepo.ClientRepository
-	oidc    *oidc.Signer
+	oidc    *oauth2.OIDCSigner
 }
 
 // NewOAuthClientLogic 创建 OAuth 客户端管理逻辑。
@@ -350,11 +349,11 @@ func (l *OAuthClientLogic) Options(subjectType string) *OAuthClientOptions {
 	if subjectType != model.OAuthSubjectAccount && subjectType != model.OAuthSubjectUser {
 		subjectType = model.OAuthSubjectAccount
 	}
-	scopes := permission.OAuthScopesForSubject(subjectType)
+	scopes := oauth2.OAuthScopesForSubject(subjectType)
 	if l.oidc == nil {
 		filtered := make([]string, 0, len(scopes))
 		for _, scope := range scopes {
-			if scope != permission.OAuthScopeOpenID {
+			if scope != oauth2.OAuthScopeOpenID {
 				filtered = append(filtered, scope)
 			}
 		}
@@ -384,10 +383,10 @@ func (l *OAuthClientLogic) validateOAuthClient(req *OAuthClientRequest, creating
 	}
 	for _, scope := range req.Scopes {
 		scope = strings.TrimSpace(scope)
-		if !permission.OAuthScopeAllowed(req.SubjectTypes, scope) {
+		if !oauth2.OAuthScopeAllowed(req.SubjectTypes, scope) {
 			return ErrOAuthClientInvalid
 		}
-		if scope == permission.OAuthScopeOpenID && l.oidc == nil {
+		if scope == oauth2.OAuthScopeOpenID && l.oidc == nil {
 			return ErrOAuthClientOIDCDisabled
 		}
 	}

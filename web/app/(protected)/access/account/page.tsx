@@ -1,7 +1,6 @@
 "use client";
 
 import { ListPage } from "@/components/common/list-page";
-import { PERMISSIONS } from "@/types/auth";
 import { Suspense, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -121,7 +120,7 @@ function AccountPageContent() {
         <PermissionButton
           type="button"
           size="sm"
-          permission={PERMISSIONS.accountCreate}
+          permission={"system:account:create"}
           onClick={() => {
             setEditingAccount(null);
             setFormOpen(true);

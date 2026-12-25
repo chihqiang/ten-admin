@@ -26,7 +26,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
-import { PERMISSIONS } from "@/types/auth";
 
 const features = tableFeatures({});
 const helper = createColumnHelper<typeof features, UserGroupItem>();
@@ -101,7 +100,7 @@ export function UserGroupTable({
                 variant="ghost"
                 size="icon"
                 className="size-8"
-                permission={PERMISSIONS.userGroupUpdate}
+                permission={"system:user-group:update"}
                 aria-label="编辑用户组"
                 onClick={() => onEdit(row.original)}
               >
@@ -112,7 +111,7 @@ export function UserGroupTable({
                 variant="ghost"
                 size="icon"
                 className="text-destructive hover:text-destructive size-8"
-                permission={PERMISSIONS.userGroupDelete}
+                permission={"system:user-group:delete"}
                 aria-label="删除用户组"
                 onClick={() => onDelete(row.original)}
               >

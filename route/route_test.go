@@ -172,16 +172,12 @@ func TestOptionsRoutesAreNotCapturedByID(t *testing.T) {
 	for _, path := range []string{
 		"/api/v1/depts/options",
 		"/api/v1/roles/options",
-		"/api/v1/menus/children",
+		"/api/v1/permissions/options",
 	} {
 		recorder := do(t, server, http.MethodGet, path, token, "")
 		assert.Equal(t, http.StatusOK, recorder.Code, "%s: %s", path, recorder.Body.String())
 		assert.Contains(t, recorder.Body.String(), `"code":0`, path)
 	}
-
-	// 根层菜单应包含初始化数据里的根菜单。
-	menus := do(t, server, http.MethodGet, "/api/v1/menus/children", token, "")
-	assert.Contains(t, menus.Body.String(), "用户管理")
 }
 
 // TestProfileUpdateRoute 验证个人资料编辑只改资料字段。
@@ -272,15 +268,6 @@ func TestAuditAndSessionRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, logoutAll.Code, logoutAll.Body.String())
 	profile = do(t, server, http.MethodGet, "/api/v1/auth/profile", secondToken, "")
 	assert.Equal(t, http.StatusUnauthorized, profile.Code)
-
-	// 菜单初始化数据应包含新增的审计与在线账号入口。
-	thirdToken := login(t, server)
-	menus := do(t, server, http.MethodGet, "/api/v1/menus/search?keyword=操作日志", thirdToken, "")
-	require.Equal(t, http.StatusOK, menus.Code, menus.Body.String())
-	assert.Contains(t, menus.Body.String(), "操作日志")
-	online := do(t, server, http.MethodGet, "/api/v1/menus/search?keyword=在线账号", thirdToken, "")
-	require.Equal(t, http.StatusOK, online.Code, online.Body.String())
-	assert.Contains(t, online.Body.String(), "在线账号")
 }
 
 // TestDeptCreateRoute 验证部门创建接口已接入操作者上下文。
@@ -541,7 +528,7 @@ func TestAttachmentDedupe(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, recorder.Code)
 }
 
-// TestDashboardRoutes 验证仪表盘、系统监控与菜单入口。
+// TestDashboardRoutes 验证仪表盘、系统监控与导航入口。
 func TestDashboardRoutes(t *testing.T) {
 	server := newTestServer(t)
 	token := login(t, server)
@@ -558,7 +545,7 @@ func TestDashboardRoutes(t *testing.T) {
 
 	profile := do(t, server, http.MethodGet, "/api/v1/auth/profile", token, "")
 	require.Equal(t, http.StatusOK, profile.Code, profile.Body.String())
-	assert.Contains(t, profile.Body.String(), "仪表盘")
+	assert.Contains(t, profile.Body.String(), `"super":true`)
 }
 
 // TestCaptchaRoutes 验证验证码开关、生成接口与登录拦截。
@@ -607,12 +594,42 @@ func TestAccountListValidatesStatus(t *testing.T) {
 	}
 }
 
-// createMenuRoute 创建菜单并返回其 ID。
-func createMenuRoute(t *testing.T, server *rest.Server, token, body string) int64 {
-	t.Helper()
-	recorder := do(t, server, http.MethodPost, "/api/v1/menus", token, body)
-	require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
+type permissionOptionResponse struct {
+	ID     int64  `json:"id"`
+	Code   string `json:"code"`
+	Name   string `json:"name"`
+	Status int8   `json:"status"`
+}
 
+// fetchPermissionOptions 以指定账号读取角色配置页可选的权限目录。
+func fetchPermissionOptions(t *testing.T, server *rest.Server, token string) []permissionOptionResponse {
+	t.Helper()
+	recorder := do(t, server, http.MethodGet, "/api/v1/permissions/options", token, "")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	var response struct {
+		Data []permissionOptionResponse `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+	return response.Data
+}
+
+func permissionIDByCode(t *testing.T, server *rest.Server, token, code string) int64 {
+	t.Helper()
+	for _, item := range fetchPermissionOptions(t, server, token) {
+		if item.Code == code {
+			return item.ID
+		}
+	}
+	t.Fatalf("权限 %s 不存在", code)
+	return 0
+}
+
+func createRoleRoute(t *testing.T, server *rest.Server, token, code string, permissionIDs []int64) int64 {
+	t.Helper()
+	body := `{"code":"` + code + `","name":"` + code + `","dataScope":"self","permissionIds":` +
+		formatInt64s(permissionIDs) + `}`
+	recorder := do(t, server, http.MethodPost, "/api/v1/roles", token, body)
+	require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
 	var created struct {
 		ID int64 `json:"id"`
 	}
@@ -621,157 +638,148 @@ func createMenuRoute(t *testing.T, server *rest.Server, token, body string) int6
 	return created.ID
 }
 
-// TestMenuLazyRoutes 验证 /menus/children 与 /menus/search 的懒加载行为。
-func TestMenuLazyRoutes(t *testing.T) {
-	server := newTestServer(t)
-	token := login(t, server)
-
-	rootID := createMenuRoute(t, server, token, `{"name":"LazyRoot","type":1,"sort":1}`)
-	childID := createMenuRoute(t, server, token,
-		`{"parentId":`+strconv.FormatInt(rootID, 10)+`,"name":"LazyChild","permission":"system:lazy:list","type":1}`)
-	buttonID := createMenuRoute(t, server, token,
-		`{"parentId":`+strconv.FormatInt(childID, 10)+`,"name":"LazyButton","permission":"system:lazy:create","type":2}`)
-
-	// 根层：关键词过滤后只剩 LazyRoot，childrenCount=1。
-	children := do(t, server, http.MethodGet, "/api/v1/menus/children?keyword=LazyRoot", token, "")
-	require.Equal(t, http.StatusOK, children.Code, children.Body.String())
-	var childrenPage struct {
-		Data struct {
-			List []struct {
-				ID            int64 `json:"id"`
-				ChildrenCount int64 `json:"childrenCount"`
-			} `json:"list"`
-			Total int64 `json:"total"`
-		} `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(children.Body.Bytes(), &childrenPage))
-	require.Len(t, childrenPage.Data.List, 1)
-	assert.Equal(t, rootID, childrenPage.Data.List[0].ID)
-	assert.EqualValues(t, 1, childrenPage.Data.List[0].ChildrenCount)
-	assert.EqualValues(t, 1, childrenPage.Data.Total)
-
-	// 第二层：按类型过滤后只返回 LazyChild，childrenCount=1（按钮）。
-	sub := do(t, server, http.MethodGet,
-		"/api/v1/menus/children?parentId="+strconv.FormatInt(rootID, 10)+"&type=1", token, "")
-	require.Equal(t, http.StatusOK, sub.Code, sub.Body.String())
-	var subPage struct {
-		Data struct {
-			List []struct {
-				ID            int64 `json:"id"`
-				ChildrenCount int64 `json:"childrenCount"`
-			} `json:"list"`
-			Total int64 `json:"total"`
-		} `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(sub.Body.Bytes(), &subPage))
-	require.Len(t, subPage.Data.List, 1)
-	assert.Equal(t, childID, subPage.Data.List[0].ID)
-	assert.EqualValues(t, 1, subPage.Data.List[0].ChildrenCount)
-
-	// 搜索：命中按钮并返回从根到父节点的路径。
-	search := do(t, server, http.MethodGet, "/api/v1/menus/search?keyword=LazyButton", token, "")
-	require.Equal(t, http.StatusOK, search.Code, search.Body.String())
-	var results struct {
-		Data []struct {
-			ID        int64 `json:"id"`
-			Ancestors []struct {
-				ID int64 `json:"id"`
-			} `json:"ancestors"`
-		} `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(search.Body.Bytes(), &results))
-	require.Len(t, results.Data, 1)
-	require.Len(t, results.Data[0].Ancestors, 2)
-	assert.Equal(t, rootID, results.Data[0].Ancestors[0].ID)
-	assert.Equal(t, childID, results.Data[0].Ancestors[1].ID)
-
-	// 下级 ID：根节点下包含子菜单与按钮。
-	descendants := do(t, server, http.MethodGet,
-		"/api/v1/menus/"+strconv.FormatInt(rootID, 10)+"/descendants?status=1", token, "")
-	require.Equal(t, http.StatusOK, descendants.Code, descendants.Body.String())
-	var descendantData struct {
-		Data []int64 `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(descendants.Body.Bytes(), &descendantData))
-	assert.ElementsMatch(t, []int64{childID, buttonID}, descendantData.Data)
-
-	// 空关键词返回空数组，而不是整棵树。
-	empty := do(t, server, http.MethodGet, "/api/v1/menus/search", token, "")
-	require.Equal(t, http.StatusOK, empty.Code, empty.Body.String())
-	assert.Contains(t, empty.Body.String(), `"data":[]`)
-
-	// 非法查询参数统一 400。
-	for _, path := range []string{
-		"/api/v1/menus/children?parentId=-1",
-		"/api/v1/menus/children?status=2",
-		"/api/v1/menus/children?type=3",
-	} {
-		bad := do(t, server, http.MethodGet, path, token, "")
-		assert.Equal(t, http.StatusBadRequest, bad.Code, "%s: %s", path, bad.Body.String())
-	}
+func createAdminAccountRoute(t *testing.T, server *rest.Server, token, username string, roleID int64) {
+	t.Helper()
+	body := `{"username":"` + username + `","password":"` + username + `123",` +
+		`"mustChangePassword":false,"roleIds":[` + strconv.FormatInt(roleID, 10) + `]}`
+	recorder := do(t, server, http.MethodPost, "/api/v1/accounts", token, body)
+	require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
 }
 
-// TestMenuLazyRoutesAllowRoleAssignment 验证懒加载读接口对「分配菜单」权限开放，
-// 同时没有相关权限的账号仍然被拒绝。
-func TestMenuLazyRoutesAllowRoleAssignment(t *testing.T) {
+// TestPermissionManagementRoutes 验证权限目录、接口映射的后台维护与角色授权访问控制。
+func TestPermissionManagementRoutes(t *testing.T) {
 	server := newTestServer(t)
 	adminToken := login(t, server)
 
-	search := do(t, server, http.MethodGet, "/api/v1/menus/search?keyword=分配菜单", adminToken, "")
-	require.Equal(t, http.StatusOK, search.Code, search.Body.String())
-	var searchResponse struct {
+	// 超管可查看权限目录（含接口映射）。
+	list := do(t, server, http.MethodGet, "/api/v1/permissions?page=1&size=100", adminToken, "")
+	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
+	assert.Contains(t, list.Body.String(), "system:account:list")
+
+	groups := do(t, server, http.MethodGet, "/api/v1/permission-groups", adminToken, "")
+	require.Equal(t, http.StatusOK, groups.Code, groups.Body.String())
+	assert.Contains(t, groups.Body.String(), "账号管理")
+	var groupsBody struct {
 		Data []struct {
-			ID         int64  `json:"id"`
-			Permission string `json:"permission"`
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
 		} `json:"data"`
 	}
-	require.NoError(t, json.Unmarshal(search.Body.Bytes(), &searchResponse))
-	var assignMenuID int64
-	for _, item := range searchResponse.Data {
-		if item.Permission == "system:role:assign-menu" {
-			assignMenuID = item.ID
-			break
-		}
-	}
-	require.NotZero(t, assignMenuID)
+	require.NoError(t, json.Unmarshal(groups.Body.Bytes(), &groupsBody))
+	require.NotEmpty(t, groupsBody.Data)
 
-	createRole := func(code string, menuIDs []int64) int64 {
-		body := `{"code":"` + code + `","name":"` + code + `","dataScope":"self","menuIds":` +
-			formatInt64s(menuIDs) + `}`
-		recorder := do(t, server, http.MethodPost, "/api/v1/roles", adminToken, body)
-		require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
-		var created struct {
+	// 超管可管理权限分组。
+	groupCreated := do(t, server, http.MethodPost, "/api/v1/permission-groups", adminToken,
+		`{"name":"测试分组","sort":999}`)
+	require.Equal(t, http.StatusCreated, groupCreated.Code, groupCreated.Body.String())
+	var groupBody struct {
+		ID int64 `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(groupCreated.Body.Bytes(), &groupBody))
+	require.NotZero(t, groupBody.ID)
+	groupUpdated := do(t, server, http.MethodPut,
+		"/api/v1/permission-groups/"+strconv.FormatInt(groupBody.ID, 10), adminToken,
+		`{"name":"测试分组2","sort":998}`)
+	require.Equal(t, http.StatusOK, groupUpdated.Code, groupUpdated.Body.String())
+	assert.Contains(t, groupUpdated.Body.String(), "测试分组2")
+	groupDeleted := do(t, server, http.MethodDelete,
+		"/api/v1/permission-groups/"+strconv.FormatInt(groupBody.ID, 10), adminToken, "")
+	require.Equal(t, http.StatusOK, groupDeleted.Code, groupDeleted.Body.String())
+
+	// 超管可创建、编辑、启停并删除自定义权限。
+	createBody := fmt.Sprintf(`{"code":"custom:demo:list","name":"自定义权限","groupId":%d,"sort":999}`, groupsBody.Data[0].ID)
+	created := do(t, server, http.MethodPost, "/api/v1/permissions", adminToken, createBody)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var createdBody struct {
+		ID    int64 `json:"id"`
+		Built bool  `json:"builtIn"`
+		Group struct {
 			ID int64 `json:"id"`
-		}
-		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &created))
-		require.NotZero(t, created.ID)
-		return created.ID
+		} `json:"group"`
 	}
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &createdBody))
+	require.NotZero(t, createdBody.ID)
+	assert.False(t, createdBody.Built)
+	assert.Equal(t, groupsBody.Data[0].ID, createdBody.Group.ID)
 
-	createAccount := func(username string, roleID int64) {
-		body := `{"username":"` + username + `","password":"` + username + `123",` +
-			`"mustChangePassword":false,"roleIds":[` + strconv.FormatInt(roleID, 10) + `]}`
-		recorder := do(t, server, http.MethodPost, "/api/v1/accounts", adminToken, body)
-		require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	updated := do(t, server, http.MethodPut, "/api/v1/permissions/"+strconv.FormatInt(createdBody.ID, 10),
+		adminToken, `{"name":"改名后的权限"}`)
+	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
+	assert.Contains(t, updated.Body.String(), "改名后的权限")
 
-	// 只有「分配菜单」权限：懒加载读接口应放行。
-	assignerRole := createRole("assigner", []int64{assignMenuID})
-	createAccount("assigner", assignerRole)
+	disabled := do(t, server, http.MethodPut,
+		"/api/v1/permissions/"+strconv.FormatInt(createdBody.ID, 10)+"/status",
+		adminToken, `{"status":0}`)
+	require.Equal(t, http.StatusOK, disabled.Code, disabled.Body.String())
+	assert.Contains(t, disabled.Body.String(), `"status":0`)
+
+	// 内置权限不可编辑或删除。
+	builtinID := permissionIDByCode(t, server, adminToken, "system:account:list")
+	builtinEdit := do(t, server, http.MethodPut, "/api/v1/permissions/"+strconv.FormatInt(builtinID, 10),
+		adminToken, `{"name":"篡改"}`)
+	assert.Equal(t, http.StatusForbidden, builtinEdit.Code, builtinEdit.Body.String())
+	builtinDelete := do(t, server, http.MethodDelete, "/api/v1/permissions/"+strconv.FormatInt(builtinID, 10),
+		adminToken, "")
+	assert.Equal(t, http.StatusForbidden, builtinDelete.Code, builtinDelete.Body.String())
+
+	deleted := do(t, server, http.MethodDelete, "/api/v1/permissions/"+strconv.FormatInt(createdBody.ID, 10),
+		adminToken, "")
+	require.Equal(t, http.StatusOK, deleted.Code, deleted.Body.String())
+}
+
+// TestPermissionAssignmentRoutes 验证权限目录选项对角色分配权限开放，无权限账号被拒绝。
+func TestPermissionAssignmentRoutes(t *testing.T) {
+	server := newTestServer(t)
+	adminToken := login(t, server)
+
+	assignPermissionID := permissionIDByCode(t, server, adminToken, "system:role:assign-permission")
+	assignerRole := createRoleRoute(t, server, adminToken, "assigner", []int64{assignPermissionID})
+	createAdminAccountRoute(t, server, adminToken, "assigner", assignerRole)
 	assignerToken := loginAs(t, server, "assigner", "assigner123")
-	for _, path := range []string{
-		"/api/v1/menus/children",
-		"/api/v1/menus/search?keyword=菜单",
-	} {
-		recorder := do(t, server, http.MethodGet, path, assignerToken, "")
-		assert.Equal(t, http.StatusOK, recorder.Code, "%s: %s", path, recorder.Body.String())
-	}
 
-	// 没有任何菜单权限：懒加载读接口应拒绝。
-	viewerRole := createRole("viewer", nil)
-	createAccount("viewer", viewerRole)
+	options := fetchPermissionOptions(t, server, assignerToken)
+	var codes []string
+	for _, item := range options {
+		codes = append(codes, item.Code)
+	}
+	assert.Equal(t, []string{"system:role:assign-permission"}, codes, "非超管只能看到自己拥有的权限")
+
+	// 没有权限管理权限时被拒绝。
+	deniedList := do(t, server, http.MethodGet, "/api/v1/permissions", assignerToken, "")
+	assert.Equal(t, http.StatusForbidden, deniedList.Code, deniedList.Body.String())
+	createDenied := do(t, server, http.MethodPost, "/api/v1/permissions", assignerToken,
+		`{"code":"sneaky:demo:list","name":"越权"}`)
+	assert.Equal(t, http.StatusForbidden, createDenied.Code, createDenied.Body.String())
+
+	// 授予 system:permission:list 后可以查看权限目录与分组，但不能新增权限。
+	permListID := permissionIDByCode(t, server, adminToken, "system:permission:list")
+	permViewerRole := createRoleRoute(t, server, adminToken, "perm-viewer", []int64{permListID})
+	createAdminAccountRoute(t, server, adminToken, "perm-viewer", permViewerRole)
+	permViewerToken := loginAs(t, server, "perm-viewer", "perm-viewer123")
+	permList := do(t, server, http.MethodGet, "/api/v1/permissions", permViewerToken, "")
+	require.Equal(t, http.StatusOK, permList.Code, permList.Body.String())
+	permGroups := do(t, server, http.MethodGet, "/api/v1/permission-groups", permViewerToken, "")
+	require.Equal(t, http.StatusOK, permGroups.Code, permGroups.Body.String())
+	permCreateDenied := do(t, server, http.MethodPost, "/api/v1/permissions", permViewerToken,
+		`{"code":"sneaky:demo:list","name":"越权"}`)
+	assert.Equal(t, http.StatusForbidden, permCreateDenied.Code, permCreateDenied.Body.String())
+	groupCreateDenied := do(t, server, http.MethodPost, "/api/v1/permission-groups", permViewerToken,
+		`{"name":"越权分组","sort":1}`)
+	assert.Equal(t, http.StatusForbidden, groupCreateDenied.Code, groupCreateDenied.Body.String())
+
+	groupCreateID := permissionIDByCode(t, server, adminToken, "system:permission-group:create")
+	groupCreatorRole := createRoleRoute(t, server, adminToken, "group-creator", []int64{groupCreateID})
+	createAdminAccountRoute(t, server, adminToken, "group-creator", groupCreatorRole)
+	groupCreatorToken := loginAs(t, server, "group-creator", "group-creator123")
+	groupCreated := do(t, server, http.MethodPost, "/api/v1/permission-groups", groupCreatorToken,
+		`{"name":"普通账号分组","sort":1}`)
+	require.Equal(t, http.StatusCreated, groupCreated.Code, groupCreated.Body.String())
+
+	// 没有任何权限的账号连权限选项接口也被拒绝。
+	viewerRole := createRoleRoute(t, server, adminToken, "viewer", nil)
+	createAdminAccountRoute(t, server, adminToken, "viewer", viewerRole)
 	viewerToken := loginAs(t, server, "viewer", "viewer123")
-	denied := do(t, server, http.MethodGet, "/api/v1/menus/children", viewerToken, "")
+	denied := do(t, server, http.MethodGet, "/api/v1/permissions/options", viewerToken, "")
 	assert.Equal(t, http.StatusForbidden, denied.Code, denied.Body.String())
 }
 
@@ -932,7 +940,7 @@ func TestUserAssetAdjustRoutes(t *testing.T) {
 	assert.Contains(t, pointsLogs.Body.String(), "积分补偿")
 }
 
-// TestUserAssetAdjustPermission 验证资产调账权限码与菜单授权。
+// TestUserAssetAdjustPermission 验证资产调账权限码与角色授权。
 func TestUserAssetAdjustPermission(t *testing.T) {
 	server := newTestServer(t)
 	adminToken := login(t, server)
@@ -957,46 +965,11 @@ func TestUserAssetAdjustPermission(t *testing.T) {
 	require.NoError(t, json.Unmarshal(userResp.Body.Bytes(), &target))
 	require.NotZero(t, target.ID)
 
-	search := do(t, server, http.MethodGet, "/api/v1/menus/search?keyword=资产调账", adminToken, "")
-	require.Equal(t, http.StatusOK, search.Code, search.Body.String())
-	var searchBody struct {
-		Data []struct {
-			ID         int64  `json:"id"`
-			Permission string `json:"permission"`
-		} `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(search.Body.Bytes(), &searchBody))
-	var adjustMenuID int64
-	for _, item := range searchBody.Data {
-		if item.Permission == "system:user:asset-adjust" {
-			adjustMenuID = item.ID
-			break
-		}
-	}
-	require.NotZero(t, adjustMenuID)
+	adjustPermissionID := permissionIDByCode(t, server, adminToken, "system:user:asset-adjust")
 
-	createRole := func(code string, menuIDs []int64) int64 {
-		body := fmt.Sprintf(`{"code":%q,"name":%q,"dataScope":"self","menuIds":%s}`,
-			code, code, formatInt64s(menuIDs))
-		recorder := do(t, server, http.MethodPost, "/api/v1/roles", adminToken, body)
-		require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
-		var created struct {
-			ID int64 `json:"id"`
-		}
-		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &created))
-		require.NotZero(t, created.ID)
-		return created.ID
-	}
-	createAdmin := func(username string, roleID int64) {
-		body := fmt.Sprintf(`{"username":%q,"password":%q,"mustChangePassword":false,"roleIds":[%d]}`,
-			username, username+"123", roleID)
-		recorder := do(t, server, http.MethodPost, "/api/v1/accounts", adminToken, body)
-		require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
-
-	// 只授予资产调账按钮权限：接口放行。
-	adjusterRole := createRole("asset-adjuster", []int64{adjustMenuID})
-	createAdmin("asset-adjuster", adjusterRole)
+	// 只授予资产调账权限：接口放行。
+	adjusterRole := createRoleRoute(t, server, adminToken, "asset-adjuster", []int64{adjustPermissionID})
+	createAdminAccountRoute(t, server, adminToken, "asset-adjuster", adjusterRole)
 	adjusterToken := loginAs(t, server, "asset-adjuster", "asset-adjuster123")
 	granted := do(t, server, http.MethodPut,
 		fmt.Sprintf("/api/v1/users/%d/asset", target.ID), adjusterToken,
@@ -1006,8 +979,8 @@ func TestUserAssetAdjustPermission(t *testing.T) {
 	assert.Contains(t, granted.Body.String(), `"afterAmount":100`)
 
 	// 没有任何相关权限：接口拒绝。
-	viewerRole := createRole("asset-viewer", nil)
-	createAdmin("asset-viewer", viewerRole)
+	viewerRole := createRoleRoute(t, server, adminToken, "asset-viewer", nil)
+	createAdminAccountRoute(t, server, adminToken, "asset-viewer", viewerRole)
 	viewerToken := loginAs(t, server, "asset-viewer", "asset-viewer123")
 	viewerProfile := do(t, server, http.MethodGet, "/api/v1/auth/profile", viewerToken, "")
 	require.Equal(t, http.StatusOK, viewerProfile.Code, viewerProfile.Body.String())

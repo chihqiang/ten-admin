@@ -1,4 +1,4 @@
-package oidc
+package oauth2
 
 import (
 	"crypto/rand"
@@ -32,7 +32,7 @@ func TestSignerPublishesPreviousKeys(t *testing.T) {
 	writeTestKey(t, currentPath)
 	writeTestKey(t, previousPath)
 
-	loader := NewLoader("current", "https://issuer.example.com", []Key{
+	loader := NewOIDCLoader("current", "https://issuer.example.com", []OIDCKey{
 		{KID: "current", Path: currentPath},
 		{KID: "previous", Path: previousPath},
 	})

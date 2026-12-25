@@ -11,8 +11,7 @@ import (
 
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
-	"chihqiang/ten-admin/core/oidc"
-	"chihqiang/ten-admin/core/permission"
+	"chihqiang/ten-admin/core/oauth2"
 
 	"chihqiang/ten-admin/core/repository/authz"
 	oauthrepo "chihqiang/ten-admin/core/repository/oauth"
@@ -27,7 +26,7 @@ type OAuthHandler struct {
 	logic      *commonlogic.OAuthLogic
 	limiter    *kit.Limiter
 	ipResolver *httpx.IPResolver
-	signer     *oidc.Signer
+	signer     *oauth2.OIDCSigner
 	// baseURL 是配置的对外访问地址；非空时不再从 Host 推导。
 	baseURL string
 }
@@ -193,12 +192,12 @@ func (h *OAuthHandler) Discovery(w http.ResponseWriter, r *http.Request) {
 	if h.signer != nil && h.signer.Issuer() != "" {
 		issuer = h.signer.Issuer()
 	}
-	scopes := permission.OAuthAllScopes()
-	claims := append([]string{"sub", "iss", "aud", "exp", "iat", "nonce", "sid", "auth_time"}, permission.OAuthAllClaims()...)
+	scopes := oauth2.OAuthAllScopes()
+	claims := append([]string{"sub", "iss", "aud", "exp", "iat", "nonce", "sid", "auth_time"}, oauth2.OAuthAllClaims()...)
 	if h.signer == nil {
 		filtered := make([]string, 0, len(scopes))
 		for _, scope := range scopes {
-			if scope != permission.OAuthScopeOpenID {
+			if scope != oauth2.OAuthScopeOpenID {
 				filtered = append(filtered, scope)
 			}
 		}

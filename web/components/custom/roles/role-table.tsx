@@ -8,7 +8,6 @@ import {
   useTable,
 } from "@tanstack/react-table";
 import { dataScopeLabel, type RoleItem } from "@/api/roles";
-import { flattenMenuOptions } from "@/api/menus";
 import { RoleActions } from "@/components/custom/roles/role-actions";
 import {
   TableEmptyRow,
@@ -29,7 +28,7 @@ import { formatDateTime } from "@/lib/format";
 const features = tableFeatures({});
 const helper = createColumnHelper<typeof features, RoleItem>();
 const EMPTY_ROLES: RoleItem[] = [];
-const MOBILE_HIDDEN_COLUMNS = new Set(["dataScope", "menus", "createdAt"]);
+const MOBILE_HIDDEN_COLUMNS = new Set(["dataScope", "permissions", "createdAt"]);
 
 interface RoleTableProps {
   roles: RoleItem[] | undefined;
@@ -38,7 +37,7 @@ interface RoleTableProps {
   errorMessage: string;
   onRetry: () => void;
   onEdit: (role: RoleItem) => void;
-  onAssignMenus: (role: RoleItem) => void;
+  onAssignPermissions: (role: RoleItem) => void;
   onDelete: (role: RoleItem) => void;
 }
 
@@ -49,7 +48,7 @@ export function RoleTable({
   errorMessage,
   onRetry,
   onEdit,
-  onAssignMenus,
+  onAssignPermissions,
   onDelete,
 }: RoleTableProps) {
   const columns = useMemo(
@@ -82,12 +81,12 @@ export function RoleTable({
             </Badge>
           ),
         }),
-        helper.accessor((row) => row.menus, {
-          id: "menus",
-          header: "菜单",
+        helper.accessor((row) => row.permissions, {
+          id: "permissions",
+          header: "权限",
           cell: ({ row }) => (
             <span className="text-muted-foreground text-sm">
-              {flattenMenuOptions(row.original.menus ?? []).length} 项
+              {(row.original.permissions ?? []).length} 项
             </span>
           ),
         }),
@@ -104,13 +103,13 @@ export function RoleTable({
             <RoleActions
               role={row.original}
               onEdit={onEdit}
-              onAssignMenus={onAssignMenus}
+              onAssignPermissions={onAssignPermissions}
               onDelete={onDelete}
             />
           ),
         }),
       ]),
-    [onEdit, onAssignMenus, onDelete]
+    [onEdit, onAssignPermissions, onDelete]
   );
 
   const table = useTable({

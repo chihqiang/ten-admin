@@ -8,8 +8,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { assignRoleMenus, type RoleItem } from "@/api/roles";
-import { flattenMenuOptions } from "@/api/menus";
+import { assignRolePermissions, type RoleItem } from "@/api/roles";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -27,37 +26,36 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { LazyMenuTreeSelect } from "@/components/custom/roles/lazy-menu-tree-select";
+import { PermissionSelect } from "@/components/custom/roles/permission-select";
 import { ApiError } from "@/lib/client";
 
 const schema = z.object({
-  menuIds: z.array(z.number()),
+  permissionIds: z.array(z.number()),
 });
 
 type FormValues = z.infer<typeof schema>;
 
-interface AssignMenusDialogProps {
+interface AssignPermissionsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   role: RoleItem | null;
 }
 
-export function AssignMenusDialog({
+export function AssignPermissionsDialog({
   open,
   onOpenChange,
   role,
-}: AssignMenusDialogProps) {
+}: AssignPermissionsDialogProps) {
   const queryClient = useQueryClient();
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { menuIds: [] },
+    defaultValues: { permissionIds: [] },
   });
 
-  // 角色已有的菜单（含祖先与下级）直接作为初始勾选值。
   useEffect(() => {
     if (open) {
       form.reset({
-        menuIds: flattenMenuOptions(role?.menus ?? []).map((menu) => menu.id),
+        permissionIds: (role?.permissions ?? []).map((item) => item.id),
       });
     }
   }, [open, role, form]);
@@ -65,54 +63,53 @@ export function AssignMenusDialog({
   const mutation = useMutation({
     mutationFn: (values: FormValues) => {
       if (!role) throw new Error("角色不存在");
-      return assignRoleMenus(role.id, values.menuIds);
+      return assignRolePermissions(role.id, values.permissionIds);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["roles"] });
       void queryClient.invalidateQueries({ queryKey: ["auth", "profile"] });
-      toast.success("菜单权限已更新");
+      toast.success("角色权限已更新");
       onOpenChange(false);
     },
     onError: (error) => {
-      const message = error instanceof ApiError ? error.message : "保存菜单权限失败，请稍后重试";
+      const message = error instanceof ApiError ? error.message : "保存角色权限失败，请稍后重试";
       toast.error("保存失败", { description: message });
     },
   });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>分配菜单</DialogTitle>
+      <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden">
+        <DialogHeader className="shrink-0">
+          <DialogTitle>分配权限</DialogTitle>
           <DialogDescription>
             为角色 <span className="text-foreground font-medium">{role?.name}</span>{" "}
-            配置可访问的菜单和按钮权限。
+            配置可访问的接口与操作权限。
           </DialogDescription>
         </DialogHeader>
 
         <Form {...form}>
           <form
-            className="space-y-4"
+            className="flex min-h-0 flex-1 flex-col gap-4"
             onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
             noValidate
           >
+            <div className="min-h-0 flex-1 overflow-y-auto pr-1">
             <FormField
               control={form.control}
-              name="menuIds"
+              name="permissionIds"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>菜单权限</FormLabel>
+                  <FormLabel>权限</FormLabel>
                   <FormControl>
-                    <LazyMenuTreeSelect
-                      value={field.value}
-                      onChange={field.onChange}
-                    />
+                    <PermissionSelect value={field.value} onChange={field.onChange} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
             />
-            <DialogFooter>
+            </div>
+            <DialogFooter className="shrink-0">
               <Button
                 type="button"
                 variant="outline"

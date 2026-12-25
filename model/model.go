@@ -16,7 +16,8 @@ func ValidStatus(status int8) bool {
 const (
 	TableAccounts                = "ten_accounts"
 	TableRoles                   = "ten_roles"
-	TableMenus                   = "ten_menus"
+	TablePermissions             = "ten_permissions"
+	TablePermissionGroups        = "ten_permission_groups"
 	TableDepts                   = "ten_depts"
 	TableSessions                = "ten_sessions"
 	TableLoginAttempts           = "ten_login_attempts"
@@ -35,7 +36,7 @@ const (
 	TableRegions                 = "ten_regions"
 	TableUserAddresses           = "ten_user_addresses"
 	TableAccountRoles            = "ten_account_roles"
-	TableRoleMenus               = "ten_role_menus"
+	TableRolePermissions         = "ten_role_permissions"
 	TableOAuthClients            = "ten_oauth_clients"
 	TableOAuthClientScopes       = "ten_oauth_client_scopes"
 	TableOAuthClientRedirectURIs = "ten_oauth_client_redirect_uris"

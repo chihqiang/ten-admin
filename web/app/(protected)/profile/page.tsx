@@ -1,6 +1,5 @@
 "use client";
 
-import { PERMISSIONS } from "@/types/auth";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "nextjs-toploader/app";
@@ -60,7 +59,7 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getSessionId } from "@/lib/jwt";
@@ -87,8 +86,8 @@ export default function ProfilePage() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<SessionItem | null>(null);
-  const canReadSessions = usePermission(PERMISSIONS.sessionList);
-  const canRevokeSessions = usePermission(PERMISSIONS.sessionDelete);
+  const canReadSessions = usePermission("system:session:list");
+  const canRevokeSessions = usePermission("system:session:delete");
   const currentSessionId = useMemo(() => getSessionId(token), [token]);
 
   const form = useForm<FormValues>({

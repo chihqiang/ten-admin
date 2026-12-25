@@ -16,11 +16,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
-import { PERMISSIONS } from "@/types/auth";
 
 export default function OAuthConsentPage() {
   const queryClient = useQueryClient();
-  const canRevoke = usePermission(PERMISSIONS.oauthConsentRevoke);
+  const canRevoke = usePermission("oauth:consent:revoke");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);

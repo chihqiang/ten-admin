@@ -14,7 +14,7 @@ interface SearchInputProps extends React.ComponentProps<typeof Input> {
 }
 
 /**
- * 统一的搜索输入框：左侧搜索图标、输入框内边距与菜单管理一致。
+ * 统一的搜索输入框：左侧搜索图标与统一内边距。
  *
  * 仍作为普通表单控件使用；在表单内按回车会触发表单的 requestSubmit()，
  * 因此去掉独立搜索按钮后键盘提交仍然可用。

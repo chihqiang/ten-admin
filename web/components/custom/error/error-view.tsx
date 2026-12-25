@@ -4,7 +4,7 @@ import Link from "next/link";
 import { AlertTriangle, Home, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 
 interface ErrorViewProps {
   error: Error & { digest?: string };

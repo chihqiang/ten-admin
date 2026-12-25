@@ -13,7 +13,7 @@ export const metadata: Metadata = {
     default: "Ten Admin 管理后台",
     template: "%s · Ten Admin",
   },
-  description: "Ten Admin 管理后台：账号、角色、部门、菜单、审计与系统运维。",
+  description: "Ten Admin 管理后台：账号、角色、权限、部门、审计与系统运维。",
   robots: {
     index: false,
     follow: false,

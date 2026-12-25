@@ -1,7 +1,6 @@
 "use client";
 
 import { ListPage } from "@/components/common/list-page";
-import { PERMISSIONS } from "@/types/auth";
 import { Suspense, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -79,7 +78,7 @@ export default function AttachmentPage() {
 
 function AttachmentPageContent() {
   const queryClient = useQueryClient();
-  const canDelete = usePermission(PERMISSIONS.attachmentDelete);
+  const canDelete = usePermission("system:attachment:delete");
   const [filters, setFilters] = useQueryStates(searchParamsConfig, {
     history: "replace",
   });

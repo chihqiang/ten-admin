@@ -26,12 +26,20 @@ func newTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = orm.Close(database) })
 	require.NoError(t, database.AutoMigrate(
-		&model.Account{}, &model.Role{}, &model.Menu{}, &model.Dept{},
+		&model.Account{}, &model.Role{}, &model.Permission{}, &model.Dept{},
 	))
 	return database
 }
 
-// seedAccount 创建账号、角色与带权限码的菜单，并建立关联。
+// seedPermission 创建一条启用的权限。
+func seedPermission(t *testing.T, database *gorm.DB, code string) model.Permission {
+	t.Helper()
+	item := model.Permission{Code: code, Name: code, Status: model.StatusEnabled}
+	require.NoError(t, database.Create(&item).Error)
+	return item
+}
+
+// seedAccount 创建账号、角色与带权限码的权限，并建立关联。
 func seedAccount(t *testing.T, database *gorm.DB, username, roleCode string, permissions ...string) model.Account {
 	t.Helper()
 	ctx := context.Background()
@@ -39,13 +47,13 @@ func seedAccount(t *testing.T, database *gorm.DB, username, roleCode string, per
 	role := model.Role{Code: roleCode, Name: roleCode, Status: model.StatusEnabled}
 	require.NoError(t, database.WithContext(ctx).Create(&role).Error)
 
-	var menus []model.Menu
+	var items []model.Permission
 	for _, perm := range permissions {
-		menu := model.Menu{Name: perm, Permission: perm, Type: model.MenuTypeButton, Status: model.StatusEnabled}
-		require.NoError(t, database.WithContext(ctx).Create(&menu).Error)
-		menus = append(menus, menu)
+		items = append(items, seedPermission(t, database, perm))
 	}
-	require.NoError(t, database.WithContext(ctx).Model(&role).Association("Menus").Replace(menus))
+	if len(items) > 0 {
+		require.NoError(t, database.WithContext(ctx).Model(&role).Association("Permissions").Replace(items))
+	}
 
 	account := model.Account{Username: username, Password: "x", Status: model.StatusEnabled, Roles: []model.Role{role}}
 	require.NoError(t, database.WithContext(ctx).Create(&account).Error)
@@ -90,18 +98,15 @@ func TestCanSuperRoleBypassesPermissions(t *testing.T) {
 	assert.True(t, allowed)
 }
 
-func TestDisabledRoleAndMenuAreIgnored(t *testing.T) {
+func TestDisabledRoleAndPermissionAreIgnored(t *testing.T) {
 	database := newTestDB(t)
 	ctx := context.Background()
 
 	role := model.Role{Code: "temp", Name: "临时", Status: model.StatusDisabled}
 	require.NoError(t, database.Create(&role).Error)
-	menu := model.Menu{
-		Name: "删除账号", Permission: "system:account:delete",
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
-	}
-	require.NoError(t, database.Create(&menu).Error)
-	require.NoError(t, database.Model(&role).Association("Menus").Replace([]model.Menu{menu}))
+	perm := model.Permission{Code: "system:account:delete", Name: "删除账号", Status: model.StatusEnabled}
+	require.NoError(t, database.Create(&perm).Error)
+	require.NoError(t, database.Model(&role).Association("Permissions").Replace([]model.Permission{perm}))
 
 	account := model.Account{Username: "bob", Password: "x", Status: model.StatusEnabled, Roles: []model.Role{role}}
 	require.NoError(t, database.Create(&account).Error)
@@ -110,6 +115,15 @@ func TestDisabledRoleAndMenuAreIgnored(t *testing.T) {
 	grant, err := authorizer.Grant(ctx, account.ID)
 	require.NoError(t, err)
 	assert.Empty(t, grant.Roles, "禁用的角色不应计入")
+	assert.Empty(t, grant.Perms)
+
+	// 角色启用但权限禁用时，权限码不生效。
+	require.NoError(t, database.Model(&role).Update("status", model.StatusEnabled).Error)
+	require.NoError(t, database.Model(&perm).Update("status", model.StatusDisabled).Error)
+	authorizer.InvalidateAll(ctx)
+	grant, err = authorizer.Grant(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"temp"}, grant.Roles)
 	assert.Empty(t, grant.Perms)
 }
 
@@ -179,12 +193,9 @@ func TestGrantAllScopeKeepsLaterRoles(t *testing.T) {
 
 	wide := model.Role{Code: "wide", Name: "全部数据", Status: model.StatusEnabled, DataScope: "all"}
 	require.NoError(t, database.Create(&wide).Error)
-	menu := model.Menu{
-		Name: "查看订单", Permission: "order:read",
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
-	}
-	require.NoError(t, database.Create(&menu).Error)
-	require.NoError(t, database.Model(&wide).Association("Menus").Replace([]model.Menu{menu}))
+	perm := model.Permission{Code: "order:read", Name: "查看订单", Status: model.StatusEnabled}
+	require.NoError(t, database.Create(&perm).Error)
+	require.NoError(t, database.Model(&wide).Association("Permissions").Replace([]model.Permission{perm}))
 
 	admin := model.Role{Code: "admin", Name: "超管", Status: model.StatusEnabled, DataScope: "self"}
 	require.NoError(t, database.Create(&admin).Error)
@@ -223,7 +234,7 @@ func TestInvalidateAllSharedCache(t *testing.T) {
 
 	var role model.Role
 	require.NoError(t, database.Where("code = ?", "cache-role").First(&role).Error)
-	require.NoError(t, database.Model(&role).Association("Menus").Clear())
+	require.NoError(t, database.Model(&role).Association("Permissions").Clear())
 
 	// 未失效前，第二个实例仍命中旧缓存。
 	grant, err = second.Grant(ctx, account.ID)

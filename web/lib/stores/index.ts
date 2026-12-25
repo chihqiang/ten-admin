@@ -1,8 +1,10 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 
-import { AUTH_STORAGE_KEY } from "@/types/auth";
-import type { Account, LoginResult, MenuNode, ProfileResult } from "@/api/auth";
+import type { Account, LoginResult, ProfileResult } from "@/api/auth";
+
+/** 与 lib/session.ts 的 AUTH_STORAGE_KEY 一致；这里使用字面量避免与 session.ts 循环依赖。 */
+const AUTH_STORAGE_KEY = "ten-admin-auth";
 
 interface AuthState {
   token: string | null;
@@ -11,7 +13,6 @@ interface AuthState {
   account: Account | null;
   roles: string[];
   permissions: string[];
-  menus: MenuNode[];
   isSuper: boolean;
   profileLoaded: boolean;
   setSession: (session: LoginResult) => void;
@@ -35,12 +36,11 @@ const initialState = {
   account: null,
   roles: [] as string[],
   permissions: [] as string[],
-  menus: [] as MenuNode[],
   isSuper: false,
   profileLoaded: false,
 };
 
-/** 全局登录态 store，持久化 token、账号、角色、权限和菜单。 */
+/** 全局登录态 store，持久化 token、账号、角色与权限。 */
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
@@ -53,7 +53,6 @@ export const useAuthStore = create<AuthState>()(
           account: session.account,
           roles: [],
           permissions: [],
-          menus: [],
           isSuper: false,
           profileLoaded: false,
         }),
@@ -69,7 +68,6 @@ export const useAuthStore = create<AuthState>()(
           account: profile.account,
           roles: profile.roles ?? [],
           permissions: profile.permissions ?? [],
-          menus: profile.menus ?? [],
           isSuper: profile.super,
           profileLoaded: true,
         }),

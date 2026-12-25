@@ -2,12 +2,11 @@
 
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/lib/stores";
-import type { Permission } from "@/types/auth";
 
 type ButtonProps = React.ComponentProps<typeof Button>;
 
 interface PermissionButtonProps extends ButtonProps {
-  permission: Permission | Permission[];
+  permission: string | string[];
   match?: "any" | "all";
 }
 

@@ -30,7 +30,7 @@ import {
   startAuthentication,
 } from "@simplewebauthn/browser";
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import { REMEMBERED_USERNAME_KEY } from "@/types/auth";
+import { REMEMBERED_USERNAME_KEY } from "@/lib/session";
 import { resolveLoginTarget } from "@/lib/app-path";
 import { ApiError } from "@/lib/client";
 import { clearQueryCache } from "@/lib/query-client";

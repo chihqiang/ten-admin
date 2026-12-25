@@ -13,7 +13,7 @@ import { ChangePasswordDialog } from "@/components/custom/auth/change-password-d
 import { NoPermissionView } from "@/components/custom/error/no-permission-view";
 import { Button } from "@/components/ui/button";
 import { useAuthHydrated } from "@/hooks/use-auth-hydrated";
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 import { canAccessPath } from "@/lib/permissions";
 import { useAuthStore } from "@/lib/stores";
 

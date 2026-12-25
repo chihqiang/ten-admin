@@ -1,6 +1,5 @@
 "use client";
 
-import { PERMISSIONS } from "@/types/auth";
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -10,7 +9,6 @@ import {
   Clock3,
   ListChecks,
   LogIn,
-  Menu as MenuIcon,
   Paperclip,
   Pause,
   Play,
@@ -43,16 +41,16 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/client";
 import { useAnyPermission, usePermission } from "@/hooks/use-permission";
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 import { formatNumber } from "@/lib/format";
 
 export default function DashboardPage() {
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const canAccounts = usePermission(PERMISSIONS.accountList);
-  const canTasks = usePermission(PERMISSIONS.taskList);
+  const canAccounts = usePermission("system:account:list");
+  const canTasks = usePermission("system:task:list");
   const canAudit = useAnyPermission([
-    PERMISSIONS.auditOperationList,
-    PERMISSIONS.auditLoginList,
+    "system:audit:operation:list",
+    "system:audit:login:list",
   ]);
 
   const summaryQuery = useQuery({
@@ -287,7 +285,6 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             <ResourceItem label="角色" value={summary.roles} icon={ShieldCheck} />
             <ResourceItem label="部门" value={summary.depts} icon={Building2} />
-            <ResourceItem label="菜单" value={summary.menus} icon={MenuIcon} />
             <ResourceItem label="附件" value={summary.attachments} icon={Paperclip} />
           </div>
         </CardContent>

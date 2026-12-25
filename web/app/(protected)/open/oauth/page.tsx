@@ -22,7 +22,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
-import { PERMISSIONS } from "@/types/auth";
 
 const emptyForm: OAuthClientPayload = {
   clientId: "", name: "", redirectUris: [], scopes: [],
@@ -65,9 +64,9 @@ async function openAuthorizePage(item: OAuthClient) {
 
 export default function OAuthClientPage() {
   const queryClient = useQueryClient();
-  const canUpdate = usePermission(PERMISSIONS.oauthClientUpdate);
-  const canDelete = usePermission(PERMISSIONS.oauthClientDelete);
-  const canRotate = usePermission(PERMISSIONS.oauthClientRotateSecret);
+  const canUpdate = usePermission("oauth:client:update");
+  const canDelete = usePermission("oauth:client:delete");
+  const canRotate = usePermission("oauth:client:rotate-secret");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<OAuthClient | null>(null);
   const [form, setForm] = useState<OAuthClientPayload>(emptyForm);
@@ -185,7 +184,7 @@ export default function OAuthClientPage() {
     <ListPage
       header={(
         <PageHeader title="OAuth 客户端" refreshing={query.isFetching} onRefresh={() => void query.refetch()}>
-          <PermissionButton permission={PERMISSIONS.oauthClientCreate} size="sm" onClick={openCreate}><Plus className="size-4" />新增客户端</PermissionButton>
+          <PermissionButton permission={"oauth:client:create"} size="sm" onClick={openCreate}><Plus className="size-4" />新增客户端</PermissionButton>
         </PageHeader>
       )}
     >

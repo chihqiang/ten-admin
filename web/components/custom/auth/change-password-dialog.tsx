@@ -31,7 +31,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { useLogout } from "@/hooks/use-logout";
 import { resetAuthSession } from "@/lib/session";
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 
 const schema = z
   .object({

@@ -78,8 +78,8 @@ func (m *AuditMiddleware) record(r *http.Request, recorder *operationRecorder, s
 			target = "role"
 		case "depts":
 			target = "dept"
-		case "menus":
-			target = "menu"
+		case "permissions":
+			target = "permission"
 		case "sessions":
 			target = "session"
 		}
@@ -87,7 +87,7 @@ func (m *AuditMiddleware) record(r *http.Request, recorder *operationRecorder, s
 	entry := model.OperationLog{
 		AccountID: uid, Username: kit.TruncateString(username, 64),
 		Action: kit.TruncateString(pattern, 128), TargetType: kit.TruncateString(target, 32),
-		TargetID: httpx.PathIntAny(r, "id", "accountId", "roleId", "deptId", "menuId"),
+		TargetID: httpx.PathIntAny(r, "id", "accountId", "roleId", "deptId", "permissionId"),
 		Method:   r.Method, Path: kit.TruncateString(r.URL.Path, 255),
 		IP:        kit.TruncateString(m.core.IPResolver.ClientIP(r), 64),
 		UserAgent: kit.TruncateString(r.UserAgent(), 255),

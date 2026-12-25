@@ -1,6 +1,5 @@
 "use client";
 
-import { PERMISSIONS } from "@/types/auth";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 
 import type { DeptItem } from "@/api/depts";
@@ -16,9 +15,9 @@ interface DeptActionsProps {
 }
 
 export function DeptActions({ dept, onAddChild, onEdit, onDelete }: DeptActionsProps) {
-  const canCreate = usePermission(PERMISSIONS.deptCreate);
-  const canUpdate = usePermission(PERMISSIONS.deptUpdate);
-  const canDelete = usePermission(PERMISSIONS.deptDelete);
+  const canCreate = usePermission("system:dept:create");
+  const canUpdate = usePermission("system:dept:update");
+  const canDelete = usePermission("system:dept:delete");
   const hasChildren = Boolean(dept.children?.length);
   const actions: RowAction[] = [];
   if (canCreate) actions.push({ label: "新增子部门", icon: Plus, onClick: () => onAddChild(dept) });

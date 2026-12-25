@@ -17,13 +17,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
-import { PERMISSIONS } from "@/types/auth";
 
 const statusLabel: Record<string, string> = { active: "有效", revoked: "已撤销", expired: "已过期", rotated: "已轮换" };
 
 export default function OAuthTokenPage() {
   const queryClient = useQueryClient();
-  const canRevoke = usePermission(PERMISSIONS.oauthTokenRevoke);
+  const canRevoke = usePermission("oauth:token:revoke");
   const [kind, setKind] = useState<"access" | "refresh">("access");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);

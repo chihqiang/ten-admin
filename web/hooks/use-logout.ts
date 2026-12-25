@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { logout as logoutRequest } from "@/api/auth";
 import { resetAuthSession } from "@/lib/session";
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 
 /** 退出登录并清理缓存。 */
 export function useLogout() {

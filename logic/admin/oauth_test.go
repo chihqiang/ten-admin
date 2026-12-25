@@ -9,8 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"chihqiang/ten-admin/core/oidc"
-	"chihqiang/ten-admin/core/permission"
+	"chihqiang/ten-admin/core/oauth2"
 	"chihqiang/ten-admin/core/repository/oauth"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
@@ -39,12 +38,12 @@ func TestListOAuthClientsWithConsent(t *testing.T) {
 func TestOAuthClientOptionsHideOpenIDWhenOIDCDisabled(t *testing.T) {
 	database := newTestDB(t)
 	logic := NewOAuthClientLogic(&svc.ServiceContext{DB: database})
-	assert.NotContains(t, logic.Options(model.OAuthSubjectAccount).Scopes, permission.OAuthScopeOpenID)
-	assert.NotContains(t, logic.Options(model.OAuthSubjectUser).Scopes, permission.OAuthScopeOpenID)
+	assert.NotContains(t, logic.Options(model.OAuthSubjectAccount).Scopes, oauth2.OAuthScopeOpenID)
+	assert.NotContains(t, logic.Options(model.OAuthSubjectUser).Scopes, oauth2.OAuthScopeOpenID)
 
-	logic.oidc = &oidc.Signer{}
-	assert.Contains(t, logic.Options(model.OAuthSubjectAccount).Scopes, permission.OAuthScopeOpenID)
-	assert.Contains(t, logic.Options(model.OAuthSubjectUser).Scopes, permission.OAuthScopeOpenID)
+	logic.oidc = &oauth2.OIDCSigner{}
+	assert.Contains(t, logic.Options(model.OAuthSubjectAccount).Scopes, oauth2.OAuthScopeOpenID)
+	assert.Contains(t, logic.Options(model.OAuthSubjectUser).Scopes, oauth2.OAuthScopeOpenID)
 }
 
 // TestCreateOAuthClientRejectsOpenIDWhenOIDCDisabled 验证 OIDC 未启用时拒绝保存 openid scope。
@@ -56,7 +55,7 @@ func TestCreateOAuthClientRejectsOpenIDWhenOIDCDisabled(t *testing.T) {
 		return &OAuthClientRequest{
 			ClientID: "oidc-demo-" + fmt.Sprint(time.Now().UnixNano()), Name: "OIDC Demo",
 			RedirectURIs: []string{"https://example.com/callback"},
-			Scopes:       []string{permission.OAuthScopeOpenID},
+			Scopes:       []string{oauth2.OAuthScopeOpenID},
 			GrantTypes:   []string{"authorization_code"},
 			SubjectTypes: []string{model.OAuthSubjectAccount},
 			PKCERequired: true, Status: model.StatusEnabled,
@@ -65,7 +64,7 @@ func TestCreateOAuthClientRejectsOpenIDWhenOIDCDisabled(t *testing.T) {
 	_, _, err := logic.CreateOAuthClient(ctx, newRequest())
 	assert.ErrorIs(t, err, ErrOAuthClientOIDCDisabled)
 
-	logic.oidc = &oidc.Signer{}
+	logic.oidc = &oauth2.OIDCSigner{}
 	_, secret, err := logic.CreateOAuthClient(ctx, newRequest())
 	require.NoError(t, err)
 	assert.NotEmpty(t, secret)

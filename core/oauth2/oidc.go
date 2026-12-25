@@ -1,4 +1,4 @@
-package oidc
+package oauth2
 
 import (
 	"crypto"
@@ -16,11 +16,11 @@ import (
 	"strings"
 )
 
-// DefaultPrivateKeyFile 是默认 OIDC 签名私钥路径。
-const DefaultPrivateKeyFile = "data/security/oidc.pem"
+// DefaultOIDCPrivateKeyFile 是默认 OIDC 签名私钥路径。
+const DefaultOIDCPrivateKeyFile = "data/security/oidc.pem"
 
-// Config 是 OIDC 配置。
-type Config struct {
+// OIDCConfig 是 OIDC 配置。
+type OIDCConfig struct {
 	// Enabled 控制是否启用 OIDC id_token。默认关闭，启用时必须显式配置 issuer 与密钥。
 	Enabled bool `json:",default=false"`
 	// Issuer 是 id_token 的 iss，必须与外部访问地址一致；生产环境必须使用 https。
@@ -28,22 +28,22 @@ type Config struct {
 	// Kid 是当前签名密钥标识。
 	Kid string `json:",default=oidc-1"`
 	// Keys 是签名密钥列表；Kid 对应当前签名密钥。
-	Keys []Key `json:",optional"`
+	Keys []OIDCKey `json:",optional"`
 }
 
-// Key 是 OIDC 签名密钥文件。
+// OIDCKey 是 OIDC 签名密钥文件。
 //
 // Path 指向 PEM 格式的 RSA 私钥，可用以下命令生成：
 //
 //	openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out data/security/oidc.pem
 //	chmod 600 data/security/oidc.pem
-type Key struct {
+type OIDCKey struct {
 	KID  string `json:"kid"`
 	Path string `json:"privateKeyFile"`
 }
 
-// ValidateConfig 校验 OIDC 配置；不读取文件，文件错误在 NewSigner 阶段返回。
-func ValidateConfig(c Config) error {
+// ValidateOIDCConfig 校验 OIDC 配置；不读取文件，文件错误在 NewOIDCSigner 阶段返回。
+func ValidateOIDCConfig(c OIDCConfig) error {
 	if !c.Enabled {
 		return nil
 	}
@@ -85,31 +85,31 @@ func ValidateConfig(c Config) error {
 	return nil
 }
 
-// NewSigner 根据配置创建签名器；未启用时返回 nil。
-func NewSigner(c Config) (*Signer, error) {
+// NewOIDCSigner 根据配置创建签名器；未启用时返回 nil。
+func NewOIDCSigner(c OIDCConfig) (*OIDCSigner, error) {
 	if !c.Enabled {
 		return nil, nil
 	}
 	if len(c.Keys) == 0 {
 		return nil, fmt.Errorf("oidc: 启用时必须显式配置签名密钥")
 	}
-	return NewLoader(c.Kid, c.Issuer, c.Keys).Load()
+	return NewOIDCLoader(c.Kid, c.Issuer, c.Keys).Load()
 }
 
-// Loader 加载当前签名密钥和历史公钥。
-type Loader struct {
+// OIDCLoader 加载当前签名密钥和历史公钥。
+type OIDCLoader struct {
 	CurrentKID string
 	Issuer     string
-	Keys       []Key
+	Keys       []OIDCKey
 }
 
-// NewLoader 创建 OIDC 密钥加载器。
-func NewLoader(currentKID, issuer string, keys []Key) *Loader {
-	return &Loader{CurrentKID: currentKID, Issuer: issuer, Keys: keys}
+// NewOIDCLoader 创建 OIDC 密钥加载器。
+func NewOIDCLoader(currentKID, issuer string, keys []OIDCKey) *OIDCLoader {
+	return &OIDCLoader{CurrentKID: currentKID, Issuer: issuer, Keys: keys}
 }
 
-// Signer 使用 RSA 私钥签发和发布 OIDC id_token。
-type Signer struct {
+// OIDCSigner 使用 RSA 私钥签发和发布 OIDC id_token。
+type OIDCSigner struct {
 	issuer  string
 	current string
 	keys    map[string]*rsa.PrivateKey
@@ -119,7 +119,7 @@ type Signer struct {
 // Load 加载当前密钥和历史公钥。密钥缺失时直接失败：OIDC 签名密钥必须在
 // 部署阶段显式生成并持久化，不能由进程静默生成，否则重启即换钥、多实例
 // 之间也会签发互不信任的 id_token。
-func (l Loader) Load() (*Signer, error) {
+func (l OIDCLoader) Load() (*OIDCSigner, error) {
 	if len(l.Keys) == 0 {
 		return nil, fmt.Errorf("oidc: 至少需要一个密钥")
 	}
@@ -146,10 +146,10 @@ func (l Loader) Load() (*Signer, error) {
 	if current == nil {
 		return nil, fmt.Errorf("oidc: 当前 kid %q 未配置密钥", l.CurrentKID)
 	}
-	return &Signer{issuer: strings.TrimRight(l.Issuer, "/"), current: l.CurrentKID, keys: keys, order: order}, nil
+	return &OIDCSigner{issuer: strings.TrimRight(l.Issuer, "/"), current: l.CurrentKID, keys: keys, order: order}, nil
 }
 
-func (l Loader) loadKey(path string) (*rsa.PrivateKey, error) {
+func (l OIDCLoader) loadKey(path string) (*rsa.PrivateKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -157,7 +157,7 @@ func (l Loader) loadKey(path string) (*rsa.PrivateKey, error) {
 	return l.parseKey(raw)
 }
 
-func (l Loader) parseKey(raw []byte) (*rsa.PrivateKey, error) {
+func (l OIDCLoader) parseKey(raw []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(raw)
 	if block == nil {
 		return nil, fmt.Errorf("私钥 PEM 格式错误")
@@ -176,10 +176,10 @@ func (l Loader) parseKey(raw []byte) (*rsa.PrivateKey, error) {
 }
 
 // Issuer 返回签发者。
-func (s *Signer) Issuer() string { return s.issuer }
+func (s *OIDCSigner) Issuer() string { return s.issuer }
 
 // Sign 使用当前密钥签发 RS256 JWT。
-func (s *Signer) Sign(claims map[string]any) (string, error) {
+func (s *OIDCSigner) Sign(claims map[string]any) (string, error) {
 	header, err := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": s.current})
 	if err != nil {
 		return "", err
@@ -199,7 +199,7 @@ func (s *Signer) Sign(claims map[string]any) (string, error) {
 }
 
 // JWKS 返回当前和历史 RS256 公钥集合。
-func (s *Signer) JWKS() (map[string]any, error) {
+func (s *OIDCSigner) JWKS() (map[string]any, error) {
 	keys := make([]map[string]any, 0, len(s.order))
 	for _, kid := range s.order {
 		key := s.keys[kid]

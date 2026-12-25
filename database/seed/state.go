@@ -6,5 +6,4 @@ import "chihqiang/ten-admin/model"
 type State struct {
 	Role        *model.Role
 	RoleCreated bool
-	Menus       []model.Menu
 }

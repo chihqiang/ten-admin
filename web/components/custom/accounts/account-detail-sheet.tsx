@@ -1,6 +1,5 @@
 "use client";
 
-import { PERMISSIONS } from "@/types/auth";
 import { useQuery } from "@tanstack/react-query";
 import {
   Building2,
@@ -52,8 +51,8 @@ export function AccountDetailSheet({
   });
 
   const account = accountQuery.data;
-  const canReadOperations = usePermission(PERMISSIONS.auditOperationList);
-  const canReadLogins = usePermission(PERMISSIONS.auditLoginList);
+  const canReadOperations = usePermission("system:audit:operation:list");
+  const canReadLogins = usePermission("system:audit:login:list");
 
   const operationsQuery = useQuery({
     queryKey: ["accounts", "detail", accountId, "operations"],

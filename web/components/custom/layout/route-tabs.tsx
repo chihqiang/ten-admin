@@ -14,10 +14,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { findMenu } from "@/lib/menu";
-import { ROUTES, routeTitle } from "@/types/route";
+import { ROUTES, routeTitle } from "@/lib/nav";
 import { cn } from "@/lib/utils";
-import { useAuthStore } from "@/lib/stores";
 
 interface RouteTab {
   path: string;
@@ -30,19 +28,16 @@ const MAX_TABS = 12;
 export function RouteTabs() {
   const pathname = normalizeAppPath(usePathname());
   const router = useRouter();
-  const menus = useAuthStore((state) => state.menus);
   const [tabs, setTabs] = useState<RouteTab[]>([
     { path: ROUTES.dashboard, title: routeTitle(ROUTES.dashboard) ?? "仪表盘" },
   ]);
 
-  // 当前路由变化时补一个标签：标题优先取菜单名，其次取路由元数据/路径末段。
+  // 当前路由变化时补一个标签：标题取静态路由元数据，缺失时退化为路径末段。
   // 超过上限时保留仪表盘并淘汰最旧的标签。
   useEffect(() => {
     // 根路径只是跳转到仪表盘的中转页，不应生成「首页」标签。
     if (!pathname || pathname === ROUTES.home) return;
-    const menu = findMenu(menus, pathname);
     const title =
-      menu?.name ??
       routeTitle(pathname) ??
       pathname.split("/").filter(Boolean).at(-1) ??
       "页面";
@@ -67,7 +62,7 @@ export function RouteTabs() {
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [pathname, menus]);
+  }, [pathname]);
 
   const closeTab = (path: string) => {
     const index = tabs.findIndex((tab) => tab.path === path);

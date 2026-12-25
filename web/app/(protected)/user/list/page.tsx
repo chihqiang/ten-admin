@@ -24,7 +24,6 @@ import { UserAssetAdjustDialog } from "@/components/custom/users/user-asset-adju
 import { UserTable } from "@/components/custom/users/user-table";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { PERMISSIONS } from "@/types/auth";
 
 const userSearchParams = {
   page: parseAsInteger.withDefault(1),
@@ -94,7 +93,7 @@ function UserListContent() {
 <PermissionButton
           type="button"
           size="sm"
-          permission={PERMISSIONS.userCreate}
+          permission={"system:user:create"}
           onClick={() => {
             setEditingUser(null);
             setFormOpen(true);

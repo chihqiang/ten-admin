@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 
 	"chihqiang/ten-admin/core/kit"
-	"chihqiang/ten-admin/core/permission"
 	"chihqiang/ten-admin/core/repository/authz"
 	"chihqiang/ten-admin/model"
 	"chihqiang/ten-admin/svc"
@@ -56,7 +55,6 @@ type DashboardSummary struct {
 	Users              UserStats            `json:"users"`
 	Roles              int64                `json:"roles"`
 	Depts              int64                `json:"depts"`
-	Menus              int64                `json:"menus"`
 	Attachments        int64                `json:"attachments"`
 	Tasks              TaskStats            `json:"tasks"`
 	OnlineSessions     int64                `json:"onlineSessions"`
@@ -156,10 +154,6 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 	if err != nil {
 		return nil, fmt.Errorf("dashboard: 统计部门失败: %w", err)
 	}
-	menus, err := l.count(ctx, &model.Menu{}, "")
-	if err != nil {
-		return nil, fmt.Errorf("dashboard: 统计菜单失败: %w", err)
-	}
 	attachments, err := l.countByAccounts(ctx, &model.Attachment{}, "uploader_id", visibleAccounts, all, "uploader_type = ?", model.UploaderTypeAccount)
 	if err != nil {
 		return nil, fmt.Errorf("dashboard: 统计附件失败: %w", err)
@@ -196,7 +190,7 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 
 	// 最近日志属于审计数据：除了数据范围，还要求对应审计权限码。
 	operations := make([]model.OperationLog, 0)
-	if can, err := l.can(ctx, operatorID, permission.AuditOperationList); err != nil {
+	if can, err := l.can(ctx, operatorID, "system:audit:operation:list"); err != nil {
 		return nil, err
 	} else if can {
 		query := l.db.WithContext(ctx).Order("id DESC").Limit(10)
@@ -215,7 +209,7 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 		operations[i].RequestBody = kit.RedactSensitiveJSON(operations[i].RequestBody)
 	}
 	logins := make([]model.LoginLog, 0)
-	if can, err := l.can(ctx, operatorID, permission.AuditLoginList); err != nil {
+	if can, err := l.can(ctx, operatorID, "system:audit:login:list"); err != nil {
 		return nil, err
 	} else if can {
 		query := l.db.WithContext(ctx).Order("id DESC").Limit(10)
@@ -235,7 +229,6 @@ func (l *DashboardLogic) Summary(ctx context.Context, operatorID int64) (*Dashbo
 		Users:              users,
 		Roles:              roles,
 		Depts:              depts,
-		Menus:              menus,
 		Attachments:        attachments,
 		Tasks:              TaskStats{Total: taskTotal, Enabled: taskEnabled},
 		OnlineSessions:     online,

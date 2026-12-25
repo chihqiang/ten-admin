@@ -11,16 +11,16 @@ import (
 	"chihqiang/ten-admin/model"
 )
 
-// seedPolicyAccount 创建带指定数据范围与菜单的普通账号。
-func seedPolicyAccount(t *testing.T, database *gorm.DB, username, scope string, menus ...model.Menu) model.Account {
+// seedPolicyAccount 创建带指定数据范围与权限的普通账号。
+func seedPolicyAccount(t *testing.T, database *gorm.DB, username, scope string, permissions ...model.Permission) model.Account {
 	t.Helper()
 	role := model.Role{
 		Code: username + "-role", Name: username,
 		Status: model.StatusEnabled, DataScope: scope,
 	}
 	require.NoError(t, database.Create(&role).Error)
-	if len(menus) > 0 {
-		require.NoError(t, database.Model(&role).Association("Menus").Replace(menus))
+	if len(permissions) > 0 {
+		require.NoError(t, database.Model(&role).Association("Permissions").Replace(permissions))
 	}
 	account := model.Account{Username: username, Password: "x", Status: model.StatusEnabled}
 	require.NoError(t, database.Create(&account).Error)
@@ -28,14 +28,11 @@ func seedPolicyAccount(t *testing.T, database *gorm.DB, username, scope string, 
 	return account
 }
 
-func TestEnsureCanGrantPermissionAndMenus(t *testing.T) {
+func TestEnsureCanGrantPermissionAndPermissions(t *testing.T) {
 	database := newTestDB(t)
 	ctx := context.Background()
 
-	owned := model.Menu{
-		Name: "查看订单", Permission: "order:read",
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
-	}
+	owned := model.Permission{Code: "order:read", Name: "查看订单", Status: model.StatusEnabled}
 	require.NoError(t, database.Create(&owned).Error)
 	viewer := seedPolicyAccount(t, database, "viewer", "self", owned)
 	authorizer := New(ctx, database, []string{"admin"}, 0)
@@ -45,13 +42,9 @@ func TestEnsureCanGrantPermissionAndMenus(t *testing.T) {
 	assert.ErrorIs(t, authorizer.EnsureCanGrantPermission(ctx, viewer.ID, "order:delete"),
 		ErrGrantExceedsOperator)
 
-	other := model.Menu{
-		Name: "删除订单", Permission: "order:delete",
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
-	}
-	assert.ErrorIs(t, authorizer.EnsureCanGrantMenus(ctx, viewer.ID, []model.Menu{other}),
+	assert.ErrorIs(t, authorizer.EnsureCanGrantPermissions(ctx, viewer.ID, []string{"order:delete"}),
 		ErrGrantExceedsOperator)
-	require.NoError(t, authorizer.EnsureCanGrantMenus(ctx, viewer.ID, []model.Menu{owned}))
+	require.NoError(t, authorizer.EnsureCanGrantPermissions(ctx, viewer.ID, []string{"order:read"}))
 }
 
 func TestEnsureCanGrantDataScopeAndDeptScope(t *testing.T) {

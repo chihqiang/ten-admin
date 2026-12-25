@@ -1,4 +1,4 @@
-package permission
+package oauth2
 
 // OAuth2 / OIDC scope 常量。
 const (

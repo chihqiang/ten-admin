@@ -19,7 +19,7 @@ interface RowActionsProps {
   emptyText?: string;
 }
 
-/** 表格行内操作按钮组，直接展示，不折叠到下拉菜单。 */
+/** 表格行内操作按钮组，直接展示，不折叠到下拉列表。 */
 export function RowActions({ actions, emptyText = "-" }: RowActionsProps) {
   if (actions.length === 0) {
     return <span className="text-muted-foreground">{emptyText}</span>;

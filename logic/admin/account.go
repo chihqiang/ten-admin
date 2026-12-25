@@ -223,7 +223,7 @@ func (l *AccountLogic) Create(ctx context.Context, operatorID int64, req *Create
 		return nil, err
 	}
 	for i := range roles {
-		roles[i].ClearMenus()
+		roles[i].ClearPermissions()
 	}
 	if err := l.ensureDeptExists(ctx, req.DeptID); err != nil {
 		return nil, err
@@ -533,7 +533,7 @@ func (l *AccountLogic) AssignRoles(ctx context.Context, operatorID, id int64, ro
 		}
 	}
 	for i := range roles {
-		roles[i].ClearMenus()
+		roles[i].ClearPermissions()
 	}
 	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if !hasSuper {
@@ -558,7 +558,7 @@ func (l *AccountLogic) AssignRoles(ctx context.Context, operatorID, id int64, ro
 	return l.authz.Invalidate(ctx, id)
 }
 
-// findRoles 按 ID 加载角色并预加载菜单，任一角色不存在即报错。
+// findRoles 按 ID 加载角色并预加载权限，任一角色不存在即报错。
 func (l *AccountLogic) findRoles(ctx context.Context, ids []int64) ([]model.Role, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -566,7 +566,7 @@ func (l *AccountLogic) findRoles(ctx context.Context, ids []int64) ([]model.Role
 	unique := kit.Unique(ids)
 	var roles []model.Role
 	if err := l.db.WithContext(ctx).
-		Preload("Menus").
+		Preload("Permissions").
 		Find(&roles, unique).Error; err != nil {
 		return nil, fmt.Errorf("account: 查询角色失败: %w", err)
 	}
@@ -589,12 +589,12 @@ func (l *AccountLogic) ensureCanManageAccount(ctx context.Context, operatorID, t
 	return l.authz.EnsureCanManageRoles(ctx, operatorID, roles)
 }
 
-// rolesOfAccount 加载账号的全部角色及菜单，用于判断目标账号的权限上限。
+// rolesOfAccount 加载账号的全部角色及权限，用于判断目标账号的权限上限。
 func (l *AccountLogic) rolesOfAccount(ctx context.Context, uid int64) ([]model.Role, error) {
 	var account model.Account
 	err := l.db.WithContext(ctx).
 		Preload("Roles").
-		Preload("Roles.Menus").
+		Preload("Roles.Permissions").
 		First(&account, uid).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrAccountNotFound

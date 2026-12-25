@@ -1,6 +1,5 @@
 "use client";
 
-import { PERMISSIONS } from "@/types/auth";
 import { Eye, Fingerprint, KeyRound, Pencil, ShieldCheck, Trash2, UserCheck, UserX } from "lucide-react";
 
 import type { AccountItem } from "@/api/accounts";
@@ -32,12 +31,12 @@ export function AccountActions({
   onToggleStatus,
   onDelete,
 }: AccountActionsProps) {
-  const canRead = usePermission(PERMISSIONS.accountRead);
-  const canUpdate = usePermission(PERMISSIONS.accountUpdate);
-  const canDelete = usePermission(PERMISSIONS.accountDelete);
-  const canResetPassword = usePermission(PERMISSIONS.accountResetPassword);
-  const canResetPasskey = usePermission(PERMISSIONS.accountResetPasskey);
-  const canAssignRole = usePermission(PERMISSIONS.accountAssignRole);
+  const canRead = usePermission("system:account:read");
+  const canUpdate = usePermission("system:account:update");
+  const canDelete = usePermission("system:account:delete");
+  const canResetPassword = usePermission("system:account:reset-password");
+  const canResetPasskey = usePermission("system:account:reset-passkey");
+  const canAssignRole = usePermission("system:account:assign-role");
   const isSelf = currentAccountId === account.id;
   const nextStatus = account.status === AccountStatus.Enabled ? AccountStatus.Disabled : AccountStatus.Enabled;
   const enabling = nextStatus === AccountStatus.Enabled;

@@ -4,9 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { deleteMenu } from "@/api/menus";
-import type { MenuOption } from "@/api/menus";
-import { ApiError } from "@/lib/client";
+import { deletePermission, type PermissionItem } from "@/api/permissions";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,28 +15,34 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { ApiError } from "@/lib/client";
 
-interface DeleteMenuDialogProps {
+interface PermissionDeleteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  menu: MenuOption | null;
+  permission: PermissionItem | null;
 }
 
-export function DeleteMenuDialog({ open, onOpenChange, menu }: DeleteMenuDialogProps) {
+export function PermissionDeleteDialog({
+  open,
+  onOpenChange,
+  permission,
+}: PermissionDeleteDialogProps) {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: () => {
-      if (!menu) throw new Error("菜单不存在");
-      return deleteMenu(menu.id);
+      if (!permission) throw new Error("权限不存在");
+      return deletePermission(permission.id);
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["menus"] });
+      void queryClient.invalidateQueries({ queryKey: ["permissions"] });
+      void queryClient.invalidateQueries({ queryKey: ["roles"] });
       void queryClient.invalidateQueries({ queryKey: ["auth", "profile"] });
-      toast.success("菜单已删除");
+      toast.success("权限已删除");
       onOpenChange(false);
     },
     onError: (error) => {
-      const message = error instanceof ApiError ? error.message : "删除菜单失败，请稍后重试";
+      const message = error instanceof ApiError ? error.message : "删除权限失败，请稍后重试";
       toast.error("删除失败", { description: message });
     },
   });
@@ -47,11 +51,11 @@ export function DeleteMenuDialog({ open, onOpenChange, menu }: DeleteMenuDialogP
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>删除菜单</AlertDialogTitle>
+          <AlertDialogTitle>删除权限</AlertDialogTitle>
           <AlertDialogDescription>
-            确定删除菜单{" "}
-            <span className="text-foreground font-medium">{menu?.name}</span> 吗？
-            删除后角色关联的该菜单权限也会被解除。
+            确定删除权限{" "}
+            <span className="text-foreground font-medium">{permission?.name}</span> 吗？
+            删除后会同时清理角色关联，操作不可恢复。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

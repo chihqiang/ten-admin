@@ -16,7 +16,7 @@ import (
 	"chihqiang/ten-admin/core/crypt"
 	"chihqiang/ten-admin/core/httpx"
 	"chihqiang/ten-admin/core/kit"
-	"chihqiang/ten-admin/core/oidc"
+	"chihqiang/ten-admin/core/oauth2"
 	paymentrepo "chihqiang/ten-admin/core/repository/payment"
 )
 
@@ -180,7 +180,7 @@ type Security struct {
 	Password       Password          `json:"password,optional"`
 	Captcha        kit.CaptchaConfig `json:"captcha,optional"`
 	Passkey        Passkey           `json:"passkey,optional"`
-	OIDC           oidc.Config       `json:"oidc,optional"`
+	OIDC           oauth2.OIDCConfig `json:"oidc,optional"`
 }
 
 // Passkey 配置 WebAuthn/Passkeys 登录。
@@ -326,7 +326,7 @@ func (c Config) Validate() error {
 			return ErrWeakPaymentTokenSecret
 		}
 	}
-	if err := oidc.ValidateConfig(c.Security.OIDC); err != nil {
+	if err := oauth2.ValidateOIDCConfig(c.Security.OIDC); err != nil {
 		return err
 	}
 	login := c.Security.Login

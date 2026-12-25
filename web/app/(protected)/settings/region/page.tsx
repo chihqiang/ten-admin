@@ -2,7 +2,6 @@
 
 import { ListPage } from "@/components/common/list-page";
 import { PageHeader } from "@/components/common/page-header";
-import { PERMISSIONS } from "@/types/auth";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -48,7 +47,7 @@ export default function RegionPage() {
 <PermissionButton
             type="button"
             size="sm"
-            permission={PERMISSIONS.regionCreate}
+            permission={"system:region:create"}
             onClick={() => openCreate(null)}
           >
             <Plus className="size-4" />

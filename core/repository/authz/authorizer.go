@@ -142,7 +142,7 @@ func (a *Authorizer) load(ctx context.Context, uid int64) (Grant, error) {
 	var account model.Account
 	if err := a.db.WithContext(ctx).
 		Preload("Roles", "status = ?", model.StatusEnabled).
-		Preload("Roles.Menus", "status = ?", model.StatusEnabled).
+		Preload("Roles.Permissions", "status = ?", model.StatusEnabled).
 		First(&account, uid).Error; err != nil {
 		return Grant{}, fmt.Errorf("authz: 读取账号授权失败: %w", err)
 	}
@@ -159,15 +159,15 @@ func (a *Authorizer) load(ctx context.Context, uid int64) (Grant, error) {
 		if scope := DataScope(role.DataScope); scope.Rank() > maxScope.Rank() {
 			maxScope = scope
 		}
-		for _, menu := range role.Menus {
-			if menu.Permission == "" {
+		for _, perm := range role.Permissions {
+			if perm.Code == "" {
 				continue
 			}
-			if _, dup := seen[menu.Permission]; dup {
+			if _, dup := seen[perm.Code]; dup {
 				continue
 			}
-			seen[menu.Permission] = struct{}{}
-			grant.Perms = append(grant.Perms, menu.Permission)
+			seen[perm.Code] = struct{}{}
+			grant.Perms = append(grant.Perms, perm.Code)
 		}
 
 		// 数据范围按并集合并：任一角色为 all 即不限制。
@@ -266,7 +266,7 @@ func (a *Authorizer) Invalidate(ctx context.Context, uid int64) error {
 	return a.cache.Delete(ctx, a.cacheKey(ctx, uid))
 }
 
-// InvalidateAll 使全部账号的授权缓存失效，菜单/权限码级变更后调用。
+// InvalidateAll 使全部账号的授权缓存失效，权限目录或权限码级变更后调用。
 // 共享缓存下会递增跨实例的代际键；旧条目在 TTL 到期后自然清理。
 func (a *Authorizer) InvalidateAll(ctx context.Context) {
 	a.generation.Add(1)

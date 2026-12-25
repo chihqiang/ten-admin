@@ -59,7 +59,7 @@ export interface LoginPayload {
   captchaCode?: string;
 }
 
-/** 登录结果只含会话与账号；权限、菜单与 super 由 profile 接口返回。 */
+/** 登录结果只含会话与账号；角色、权限与 super 由 profile 接口返回。 */
 export interface LoginResult {
   /** 访问令牌。 */
   token: string;
@@ -91,42 +91,6 @@ export interface CaptchaChallenge {
   expiresIn: number;
 }
 
-/** 当前账号可见的菜单节点。 */
-export interface MenuNode {
-  /** 菜单 ID。 */
-  id: number;
-  /** 父菜单 ID；0 表示根节点。 */
-  parentId: number;
-  /** 菜单名称。 */
-  name: string;
-  /** 权限码；目录/菜单可为空。 */
-  permission: string;
-  /** 前端路由路径。 */
-  path: string;
-  /** 图标名称。 */
-  icon: string;
-  /** 前端组件路径。 */
-  component: string;
-  /** 重定向路径。 */
-  redirect: string;
-  /** 是否在侧边栏隐藏。 */
-  hidden: boolean;
-  /** 是否启用页面缓存。 */
-  keepAlive: boolean;
-  /** 菜单类型：1 菜单，2 按钮。 */
-  type: number;
-  /** 排序值。 */
-  sort: number;
-  /** 状态：0 禁用，1 启用。 */
-  status: number;
-  /** 子菜单。 */
-  children?: MenuNode[];
-  /** 创建时间。 */
-  createdAt?: string;
-  /** 更新时间。 */
-  updatedAt?: string;
-}
-
 /** 当前账号的完整授权信息。 */
 export interface ProfileResult {
   /** 当前账号。 */
@@ -135,8 +99,6 @@ export interface ProfileResult {
   roles: string[];
   /** 权限码列表。 */
   permissions: string[];
-  /** 可见菜单树。 */
-  menus: MenuNode[];
   /** 是否拥有超级角色；与后端 authz.superRoles 对齐。 */
   super: boolean;
 }
@@ -203,7 +165,7 @@ export function getCaptcha() {
   return client.get<CaptchaChallenge>("auth/captcha");
 }
 
-/** 获取当前账号、角色、权限和菜单。 */
+/** 获取当前账号、角色与权限。 */
 export function getProfile() {
   return client.get<ProfileResult>("auth/profile");
 }

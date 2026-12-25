@@ -11,107 +11,100 @@ import (
 	"chihqiang/ten-admin/model"
 )
 
-// TestSeedDoesNotResetAdminMenus 验证重复执行 Seed 不会恢复运营移除的菜单。
-func TestSeedDoesNotResetAdminMenus(t *testing.T) {
+// TestSeedBuiltinPermissions 验证内置权限目录写入完整且幂等。
+func TestSeedBuiltinPermissions(t *testing.T) {
 	ctx := context.Background()
 	database := newTestDB(t)
 	require.NoError(t, Seed(ctx, database, testSeedConfig()))
 
-	var role model.Role
-	require.NoError(t, database.Where("code = ?", AdminRoleCode).First(&role).Error)
-	var before []model.Menu
-	require.NoError(t, database.Model(&role).Association("Menus").Find(&before))
-	require.NotEmpty(t, before)
+	var count int64
+	require.NoError(t, database.Model(&model.Permission{}).Count(&count).Error)
+	assert.Greater(t, count, int64(50))
 
-	// 模拟运营从管理员角色移除一个菜单。
-	removed := before[0]
-	require.NoError(t, database.Model(&role).Association("Menus").Delete(&removed))
-
-	require.NoError(t, Seed(ctx, database, testSeedConfig()))
-
-	var after []model.Menu
-	require.NoError(t, database.Model(&role).Association("Menus").Find(&after))
-	assert.Len(t, after, len(before)-1, "重复 Seed 不应恢复被移除的菜单")
-	for _, menu := range after {
-		assert.NotEqual(t, removed.ID, menu.ID)
+	for _, code := range []string{
+		"system:account:list", "system:role:assign-permission", "system:user:asset-adjust", "checkin:overview",
+	} {
+		var item model.Permission
+		require.NoError(t, database.Where("code = ?", code).First(&item).Error, code)
+		assert.True(t, item.BuiltIn, code)
+		assert.Equal(t, int8(model.StatusEnabled), item.Status, code)
 	}
+
+	var accountPerm model.Permission
+	require.NoError(t, database.Preload("Group").
+		Where("code = ?", "system:account:list").First(&accountPerm).Error)
+	require.NotNil(t, accountPerm.Group)
+	assert.Equal(t, "账号管理", accountPerm.Group.Name)
+
+	var groupCount int64
+	require.NoError(t, database.Model(&model.PermissionGroup{}).Count(&groupCount).Error)
+	assert.GreaterOrEqual(t, groupCount, int64(10))
+
+	// 重复 Seed 不产生重复数据。
+	require.NoError(t, Seed(ctx, database, testSeedConfig()))
+	var after int64
+	require.NoError(t, database.Model(&model.Permission{}).Count(&after).Error)
+	assert.Equal(t, count, after)
 }
 
-// TestSeedCleansLegacyBalanceMenu 验证重命名后的旧“余额调账”菜单会被清理。
-func TestSeedCleansLegacyBalanceMenu(t *testing.T) {
+// TestSeedPreservesExistingPermissions 验证重复 Seed 不会覆盖已有权限的名称与状态。
+func TestSeedPreservesExistingPermissions(t *testing.T) {
 	ctx := context.Background()
 	database := newTestDB(t)
 	require.NoError(t, Seed(ctx, database, testSeedConfig()))
 
-	legacy := model.Menu{
-		Name: "余额调账", Permission: "system:user:balance",
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
-	}
-	require.NoError(t, database.Create(&legacy).Error)
-
-	var role model.Role
-	require.NoError(t, database.Where("code = ?", AdminRoleCode).First(&role).Error)
-	require.NoError(t, database.Model(&role).Association("Menus").Append(&legacy))
+	var item model.Permission
+	require.NoError(t, database.Where("code = ?", "system:account:list").First(&item).Error)
+	require.NoError(t, database.Model(&item).Updates(map[string]any{
+		"status": model.StatusDisabled,
+		"name":   "自定义名称",
+	}).Error)
 
 	require.NoError(t, Seed(ctx, database, testSeedConfig()))
 
-	var menuCount int64
-	require.NoError(t, database.Unscoped().Model(&model.Menu{}).
-		Where("permission = ?", "system:user:balance").Count(&menuCount).Error)
-	assert.Zero(t, menuCount, "旧权限码菜单应被清理")
+	var after model.Permission
+	require.NoError(t, database.Where("code = ?", "system:account:list").First(&after).Error)
+	assert.Equal(t, model.StatusDisabled, after.Status)
+	assert.Equal(t, "自定义名称", after.Name)
+}
 
-	var linkCount int64
-	require.NoError(t, database.Table("ten_role_menus").
-		Where("menu_id = ?", legacy.ID).Count(&linkCount).Error)
-	assert.Zero(t, linkCount, "旧菜单的角色关联应被清理")
+// TestSeedInsertsMissingBuiltins 验证已有数据时只补齐缺失的内置分组与权限。
+func TestSeedInsertsMissingBuiltins(t *testing.T) {
+	ctx := context.Background()
+	database := newTestDB(t)
+	require.NoError(t, Seed(ctx, database, testSeedConfig()))
+
+	// 模拟新版本新增内置权限：删掉一条内置权限及只包含它的分组，再执行 Seed 补齐。
+	var target model.Permission
+	require.NoError(t, database.Where("code = ?", "system:dashboard:view").First(&target).Error)
+	require.NoError(t, database.Model(&target).Association("Roles").Clear())
+	require.NoError(t, database.Unscoped().Delete(&model.Permission{}, target.ID).Error)
+	require.NoError(t, database.Where("name = ?", "仪表盘").Delete(&model.PermissionGroup{}).Error)
+
+	// 自定义权限与已有内置权限的修改都应保留。
+	custom := model.Permission{Code: "custom:keep", Name: "保留权限", Status: model.StatusEnabled}
+	require.NoError(t, database.Create(&custom).Error)
+	var accountPerm model.Permission
+	require.NoError(t, database.Where("code = ?", "system:account:list").First(&accountPerm).Error)
+	require.NoError(t, database.Model(&accountPerm).Update("name", "自定义名称").Error)
+
+	require.NoError(t, Seed(ctx, database, testSeedConfig()))
+
+	var restored model.Permission
+	require.NoError(t, database.Preload("Group").
+		Where("code = ?", "system:dashboard:view").First(&restored).Error)
+	require.NotNil(t, restored.Group)
+	assert.Equal(t, "仪表盘", restored.Group.Name)
+	assert.True(t, restored.BuiltIn)
+
+	var preserved model.Permission
+	require.NoError(t, database.Where("code = ?", "system:account:list").First(&preserved).Error)
+	assert.Equal(t, "自定义名称", preserved.Name)
+	require.NoError(t, database.Where("code = ?", "custom:keep").First(&custom).Error)
 }
 
 func testSeedConfig() config.Config {
 	return config.Config{Admin: config.Admin{Username: "admin", Password: "admin123"}}
-}
-
-// TestSeedMenuPaths 验证种子菜单的 URL 与菜单分组保持一致。
-func TestSeedMenuPaths(t *testing.T) {
-	ctx := context.Background()
-	database := newTestDB(t)
-	require.NoError(t, Seed(ctx, database, testSeedConfig()))
-
-	for permission, want := range map[string]string{
-		"system:audit:operation:list": "/security/operation",
-		"system:audit:login:list":     "/security/login",
-		"system:session:list":         "/security/online",
-		"system:task:list":            "/ops/task",
-		"system:attachment:list":      "/ops/attachment",
-		"system:user:list":            "/user/list",
-		"system:user-group:list":      "/user/group",
-		"system:region:list":          "/settings/region",
-		"system:user-session:list":    "/user/session",
-	} {
-		var menu model.Menu
-		require.NoError(t, database.First(&menu, "permission = ?", permission).Error)
-		assert.Equal(t, want, menu.Path, permission)
-	}
-}
-
-// TestSeedAfterMovingMenu 验证运营移动内置菜单后重复 Seed 不会创建重复
-// 权限码导致启动失败。
-func TestSeedAfterMovingMenu(t *testing.T) {
-	ctx := context.Background()
-	database := newTestDB(t)
-	require.NoError(t, Seed(ctx, database, testSeedConfig()))
-
-	var menu model.Menu
-	require.NoError(t, database.First(&menu, "permission = ?", "system:account:list").Error)
-	require.NoError(t, database.Model(&model.Menu{}).
-		Where("id = ?", menu.ID).Update("parent_id", 0).Error)
-
-	require.NoError(t, Seed(ctx, database, testSeedConfig()),
-		"移动内置菜单后重复 Seed 不应失败")
-
-	var count int64
-	require.NoError(t, database.Model(&model.Menu{}).
-		Where("permission = ?", "system:account:list").Count(&count).Error)
-	assert.EqualValues(t, 1, count, "同一权限码不应重复创建")
 }
 
 // TestSeedRegions 验证内嵌的 2024 省市区数据会写入并按 code 幂等。

@@ -16,8 +16,8 @@ var (
 	ErrSuperRoleProtected = rest.NewStatusError(http.StatusForbidden, "无权操作超级管理员")
 	// ErrSuperRoleGrant 表示试图授予超级管理员角色。
 	ErrSuperRoleGrant = rest.NewStatusError(http.StatusForbidden, "无权授予超级管理员角色")
-	// ErrGrantExceedsOperator 表示试图授予超出自身权限的角色、菜单或数据范围。
-	ErrGrantExceedsOperator = rest.NewStatusError(http.StatusForbidden, "不能授予超出自身权限的角色、菜单或数据范围")
+	// ErrGrantExceedsOperator 表示试图授予超出自身权限的角色、权限项或数据范围。
+	ErrGrantExceedsOperator = rest.NewStatusError(http.StatusForbidden, "不能授予超出自身权限的角色、权限项或数据范围")
 	// ErrDeptOutOfScope 表示目标部门超出操作者的数据范围。
 	ErrDeptOutOfScope = rest.NewStatusError(http.StatusForbidden, "目标部门超出你的数据范围")
 )
@@ -27,7 +27,7 @@ func (a *Authorizer) IsSuperRole(code string) bool {
 	return slices.Contains(a.superRoles, code)
 }
 
-// InvalidateRole 清除某角色下所有账号的授权缓存。角色菜单、状态或数据
+// InvalidateRole 清除某角色下所有账号的授权缓存。角色权限、状态或数据
 // 范围变更后调用；没有启用缓存时直接返回。
 func (a *Authorizer) InvalidateRole(ctx context.Context, roleID int64) error {
 	if a.cache == nil {
@@ -101,9 +101,9 @@ func (a *Authorizer) EnsureCanUseSuperRoleCode(ctx context.Context, uid int64, c
 	return nil
 }
 
-// EnsureCanGrantMenus 校验菜单中的权限码都已在操作者授权范围内。
-func (a *Authorizer) EnsureCanGrantMenus(ctx context.Context, uid int64, menus []model.Menu) error {
-	if len(menus) == 0 {
+// EnsureCanGrantPermissions 校验权限码都已在操作者授权范围内。
+func (a *Authorizer) EnsureCanGrantPermissions(ctx context.Context, uid int64, permissions []string) error {
+	if len(permissions) == 0 {
 		return nil
 	}
 	grant, err := a.Grant(ctx, uid)
@@ -113,8 +113,8 @@ func (a *Authorizer) EnsureCanGrantMenus(ctx context.Context, uid int64, menus [
 	if grant.HasRole(a.superRoles) {
 		return nil
 	}
-	for _, menu := range menus {
-		if menu.Permission != "" && !grant.Contains(menu.Permission) {
+	for _, code := range permissions {
+		if code != "" && !grant.Contains(code) {
 			return ErrGrantExceedsOperator
 		}
 	}
@@ -122,7 +122,7 @@ func (a *Authorizer) EnsureCanGrantMenus(ctx context.Context, uid int64, menus [
 }
 
 // EnsureCanGrantPermission 校验单个权限码是否可由操作者授予或维护。
-// 空权限码不做限制，因为菜单容器本身不承载授权。
+// 空权限码不做限制。
 func (a *Authorizer) EnsureCanGrantPermission(ctx context.Context, uid int64, permission string) error {
 	if permission == "" {
 		return nil
@@ -203,8 +203,8 @@ func ensureRolesWithinGrant(grant Grant, superRoles []string, roles []model.Role
 		if DataScope(role.DataScope).Rank() > grant.MaxScope.Rank() {
 			return ErrGrantExceedsOperator
 		}
-		for _, menu := range role.Menus {
-			if menu.Permission != "" && !grant.Contains(menu.Permission) {
+		for _, perm := range role.Permissions {
+			if perm.Code != "" && !grant.Contains(perm.Code) {
 				return ErrGrantExceedsOperator
 			}
 		}
@@ -224,7 +224,7 @@ func (a *Authorizer) EnsureCanManageAccount(ctx context.Context, operatorID, tar
 	var account model.Account
 	if err := a.db.WithContext(ctx).
 		Preload("Roles").
-		Preload("Roles.Menus").
+		Preload("Roles.Permissions").
 		First(&account, targetID).Error; err != nil {
 		return fmt.Errorf("authz: 查询目标账号角色失败: %w", err)
 	}

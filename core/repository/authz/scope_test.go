@@ -59,14 +59,11 @@ func TestInvalidateRole(t *testing.T) {
 	database := newTestDB(t)
 	ctx := context.Background()
 
-	menu := model.Menu{
-		Name: "查看订单", Permission: "order:read",
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
-	}
-	require.NoError(t, database.Create(&menu).Error)
+	perm := model.Permission{Code: "order:read", Name: "查看订单", Status: model.StatusEnabled}
+	require.NoError(t, database.Create(&perm).Error)
 	role := model.Role{Code: "viewer", Name: "只读", Status: model.StatusEnabled, DataScope: "self"}
 	require.NoError(t, database.Create(&role).Error)
-	require.NoError(t, database.Model(&role).Association("Menus").Replace([]model.Menu{menu}))
+	require.NoError(t, database.Model(&role).Association("Permissions").Replace([]model.Permission{perm}))
 
 	account := model.Account{Username: "viewer1", Password: "x", Status: model.StatusEnabled}
 	require.NoError(t, database.Create(&account).Error)
@@ -77,8 +74,8 @@ func TestInvalidateRole(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, grant.Contains("order:read"))
 
-	// 直接改库移除菜单，缓存仍应命中原授权。
-	require.NoError(t, database.Model(&role).Association("Menus").Clear())
+	// 直接改库移除权限，缓存仍应命中原授权。
+	require.NoError(t, database.Model(&role).Association("Permissions").Clear())
 	grant, err = authorizer.Grant(ctx, account.ID)
 	require.NoError(t, err)
 	assert.True(t, grant.Contains("order:read"), "清理前应命中缓存")

@@ -67,8 +67,6 @@ export interface DashboardSummary {
   roles: number;
   /** 部门总数。 */
   depts: number;
-  /** 菜单总数。 */
-  menus: number;
   /** 附件总数。 */
   attachments: number;
   /** 定时任务统计。 */

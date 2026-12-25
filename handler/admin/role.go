@@ -139,13 +139,13 @@ func (h *RoleHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	_ = rest.OkJSONCtx(ctx, w, map[string]bool{"ok": true})
 }
 
-// assignMenusRequest 是分配菜单入参。
-type assignMenusRequest struct {
-	MenuIDs []int64 `json:"menuIds"`
+// assignPermissionsRequest 是分配权限入参。
+type assignPermissionsRequest struct {
+	PermissionIDs []int64 `json:"permissionIds"`
 }
 
-// AssignMenus 处理 PUT /api/v1/roles/{id}/menus。
-func (h *RoleHandler) AssignMenus(w http.ResponseWriter, r *http.Request) {
+// AssignPermissions 处理 PUT /api/v1/roles/{id}/permissions。
+func (h *RoleHandler) AssignPermissions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, err := httpx.PathID(r)
 	if err != nil {
@@ -153,7 +153,7 @@ func (h *RoleHandler) AssignMenus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req assignMenusRequest
+	var req assignPermissionsRequest
 	if err := rest.Bind(r, &req); err != nil {
 		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
@@ -163,7 +163,7 @@ func (h *RoleHandler) AssignMenus(w http.ResponseWriter, r *http.Request) {
 		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}
-	if err := h.roles.AssignMenus(ctx, uid, id, req.MenuIDs); err != nil {
+	if err := h.roles.AssignPermissions(ctx, uid, id, req.PermissionIDs); err != nil {
 		_ = rest.ErrorJSONCtx(ctx, w, err)
 		return
 	}

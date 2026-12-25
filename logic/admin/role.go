@@ -25,13 +25,13 @@ var (
 	ErrRoleBuiltIn = rest.NewStatusError(http.StatusBadRequest, "内置角色不可修改编码或删除")
 	// ErrRoleInUse 表示角色仍被账号使用，无法删除。
 	ErrRoleInUse = rest.NewStatusError(http.StatusConflict, "角色已被账号使用，请先解除分配")
-	// ErrMenuNotFound 表示菜单不存在。
-	ErrMenuNotFound = rest.NewStatusError(http.StatusBadRequest, "菜单不存在")
+	// ErrPermissionNotFound 表示权限不存在。
+	ErrPermissionNotFound = rest.NewStatusError(http.StatusBadRequest, "权限不存在")
 	// ErrSuperRoleDisabled 表示试图禁用超级管理员角色。
 	ErrSuperRoleDisabled = rest.NewStatusError(http.StatusBadRequest, "超级管理员角色不可禁用")
 )
 
-// RoleLogic 处理角色的增删改查与菜单分配。
+// RoleLogic 处理角色的增删改查与权限分配。
 type RoleLogic struct {
 	db    *gorm.DB
 	authz *authz.Authorizer
@@ -66,7 +66,7 @@ func (l *RoleLogic) List(ctx context.Context, operatorID int64, query ListRolesQ
 	if err != nil {
 		return nil, err
 	}
-	db = db.Preload("Menus").Order("id ASC")
+	db = db.Preload("Permissions").Order("id ASC")
 
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
@@ -80,7 +80,7 @@ func (l *RoleLogic) List(ctx context.Context, operatorID int64, query ListRolesQ
 }
 
 // applyManageableFilter 把「操作者能否管理该角色」下推到 SQL，条件与
-// ensureRolesWithinGrant 对齐：非超管角色、数据范围排名、菜单权限码。
+// ensureRolesWithinGrant 对齐：非超管角色、数据范围排名、权限码。
 func (l *RoleLogic) applyManageableFilter(ctx context.Context, operatorID int64, db *gorm.DB) (*gorm.DB, error) {
 	grant, err := l.authz.Grant(ctx, operatorID)
 	if err != nil {
@@ -99,19 +99,19 @@ func (l *RoleLogic) applyManageableFilter(ctx context.Context, operatorID int64,
 		db = db.Where("1 = 0")
 	}
 
-	// 角色的每个非空权限码都必须属于操作者；空权限码菜单不承载授权。
-	roleMenus := fmt.Sprintf(
-		"NOT EXISTS (SELECT 1 FROM %s rm JOIN %s m ON m.id = rm.menu_id AND m.deleted_at IS NULL WHERE rm.role_id = %s.id AND m.permission <> ''",
-		model.TableRoleMenus, model.TableMenus, model.TableRoles)
+	// 角色的每个启用权限码都必须属于操作者；禁用权限不生效也不参与限制。
+	rolePermissions := fmt.Sprintf(
+		"NOT EXISTS (SELECT 1 FROM %s rp JOIN %s p ON p.id = rp.permission_id AND p.deleted_at IS NULL WHERE rp.role_id = %s.id AND p.status = ?",
+		model.TableRolePermissions, model.TablePermissions, model.TableRoles)
 	if len(grant.Perms) == 0 {
-		db = db.Where(roleMenus + ")")
+		db = db.Where(rolePermissions+")", model.StatusEnabled)
 	} else {
-		db = db.Where(roleMenus+" AND m.permission NOT IN ?)", grant.Perms)
+		db = db.Where(rolePermissions+" AND p.code NOT IN ?)", model.StatusEnabled, grant.Perms)
 	}
 	return db, nil
 }
 
-// Get 按 ID 查询角色（含菜单）。不可管理的角色按不存在处理。
+// Get 按 ID 查询角色（含权限）。不可管理的角色按不存在处理。
 func (l *RoleLogic) Get(ctx context.Context, operatorID, id int64) (*model.Role, error) {
 	role, err := l.get(ctx, id)
 	if err != nil {
@@ -126,7 +126,7 @@ func (l *RoleLogic) Get(ctx context.Context, operatorID, id int64) (*model.Role,
 // get 按 ID 读取角色，不做操作者范围校验，供内部已校验流程使用。
 func (l *RoleLogic) get(ctx context.Context, id int64) (*model.Role, error) {
 	var role model.Role
-	err := l.db.WithContext(ctx).Preload("Menus").First(&role, id).Error
+	err := l.db.WithContext(ctx).Preload("Permissions").First(&role, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrRoleNotFound
 	}
@@ -138,11 +138,11 @@ func (l *RoleLogic) get(ctx context.Context, id int64) (*model.Role, error) {
 
 // CreateRoleRequest 是新增角色的入参。
 type CreateRoleRequest struct {
-	Code    string  `json:"code"`
-	Name    string  `json:"name"`
-	Remark  string  `json:"remark"`
-	Status  *int8   `json:"status"`
-	MenuIDs []int64 `json:"menuIds"`
+	Code          string  `json:"code"`
+	Name          string  `json:"name"`
+	Remark        string  `json:"remark"`
+	Status        *int8   `json:"status"`
+	PermissionIDs []int64 `json:"permissionIds"`
 	// DataScope 是数据范围，缺省为 self（仅本人），避免误授权。
 	DataScope string `json:"dataScope"`
 }
@@ -169,7 +169,7 @@ func (r *CreateRoleRequest) Validate() error {
 	return nil
 }
 
-// Create 新增角色。操作者只能授予自己拥有的菜单权限，且新角色的数据范围
+// Create 新增角色。操作者只能授予自己拥有的权限，且新角色的数据范围
 // 不能高于自己；超级管理员不受限制。
 func (l *RoleLogic) Create(ctx context.Context, operatorID int64, req *CreateRoleRequest) (*model.Role, error) {
 	if err := req.Validate(); err != nil {
@@ -179,11 +179,11 @@ func (l *RoleLogic) Create(ctx context.Context, operatorID int64, req *CreateRol
 		return nil, err
 	}
 
-	menus, err := l.findMenus(ctx, req.MenuIDs)
+	permissions, err := l.findPermissions(ctx, req.PermissionIDs)
 	if err != nil {
 		return nil, err
 	}
-	if err := l.authz.EnsureCanGrantMenus(ctx, operatorID, menus); err != nil {
+	if err := l.authz.EnsureCanGrantPermissions(ctx, operatorID, permissionCodes(permissions)); err != nil {
 		return nil, err
 	}
 	if err := l.authz.EnsureCanGrantDataScope(ctx, operatorID, req.DataScope); err != nil {
@@ -196,7 +196,7 @@ func (l *RoleLogic) Create(ctx context.Context, operatorID int64, req *CreateRol
 	}
 	role := model.Role{
 		Code: req.Code, Name: req.Name, Remark: req.Remark,
-		Status: status, DataScope: req.DataScope, Menus: menus,
+		Status: status, DataScope: req.DataScope, Permissions: permissions,
 	}
 	if err := l.db.WithContext(ctx).Create(&role).Error; err != nil {
 		if orm.IsDuplicatedKey(err) {
@@ -209,10 +209,10 @@ func (l *RoleLogic) Create(ctx context.Context, operatorID int64, req *CreateRol
 
 // UpdateRoleRequest 是编辑角色的入参。nil 字段表示不修改。
 type UpdateRoleRequest struct {
-	Name    *string `json:"name"`
-	Remark  *string `json:"remark"`
-	Status  *int8   `json:"status"`
-	MenuIDs []int64 `json:"menuIds"`
+	Name          *string `json:"name"`
+	Remark        *string `json:"remark"`
+	Status        *int8   `json:"status"`
+	PermissionIDs []int64 `json:"permissionIds"`
 	// DataScope 非空时更新数据范围。
 	DataScope *string `json:"dataScope"`
 }
@@ -261,13 +261,13 @@ func (l *RoleLogic) Update(ctx context.Context, operatorID, id int64, req *Updat
 		updates["status"] = *req.Status
 	}
 
-	var menus []model.Menu
-	if req.MenuIDs != nil {
-		menus, err = l.findMenus(ctx, req.MenuIDs)
+	var permissions []model.Permission
+	if req.PermissionIDs != nil {
+		permissions, err = l.findPermissions(ctx, req.PermissionIDs)
 		if err != nil {
 			return nil, err
 		}
-		if err := l.authz.EnsureCanGrantMenus(ctx, operatorID, menus); err != nil {
+		if err := l.authz.EnsureCanGrantPermissions(ctx, operatorID, permissionCodes(permissions)); err != nil {
 			return nil, err
 		}
 	}
@@ -286,17 +286,17 @@ func (l *RoleLogic) Update(ctx context.Context, operatorID, id int64, req *Updat
 		}
 	}
 
-	// 状态、菜单和数据范围必须原子更新；否则中途失败会留下
-	// “角色已禁用但缓存仍放行”或“菜单已换、范围未换”的中间态。
+	// 状态、权限和数据范围必须原子更新；否则中途失败会留下
+	// “角色已禁用但缓存仍放行”或“权限已换、范围未换”的中间态。
 	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if len(updates) > 0 {
 			if err := tx.Model(role).Updates(updates).Error; err != nil {
 				return fmt.Errorf("role: 更新角色失败: %w", err)
 			}
 		}
-		if req.MenuIDs != nil {
-			if err := tx.Model(role).Association("Menus").Replace(menus); err != nil {
-				return fmt.Errorf("role: 更新角色菜单失败: %w", err)
+		if req.PermissionIDs != nil {
+			if err := tx.Model(role).Association("Permissions").Replace(permissions); err != nil {
+				return fmt.Errorf("role: 更新角色权限失败: %w", err)
 			}
 		}
 		if req.DataScope != nil {
@@ -339,10 +339,10 @@ func (l *RoleLogic) Delete(ctx context.Context, operatorID, id int64) error {
 		return ErrRoleInUse
 	}
 
-	// 菜单关联必须和软删除一起提交，避免删除失败后关联已丢。
+	// 权限关联必须和软删除一起提交，避免删除失败后关联已丢。
 	if err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(role).Association("Menus").Clear(); err != nil {
-			return fmt.Errorf("role: 解除角色菜单失败: %w", err)
+		if err := tx.Model(role).Association("Permissions").Clear(); err != nil {
+			return fmt.Errorf("role: 解除角色权限失败: %w", err)
 		}
 		// 角色是软删除，uniqueIndex 仍会占用原 code。删除前改成一次性
 		// tombstone，允许后续用同一编码重建角色。
@@ -360,8 +360,8 @@ func (l *RoleLogic) Delete(ctx context.Context, operatorID, id int64) error {
 	return nil
 }
 
-// AssignMenus 覆盖角色的菜单集合。操作者只能把拥有的权限码分配给角色。
-func (l *RoleLogic) AssignMenus(ctx context.Context, operatorID, id int64, menuIDs []int64) error {
+// AssignPermissions 覆盖角色的权限集合。操作者只能把拥有的权限码分配给角色。
+func (l *RoleLogic) AssignPermissions(ctx context.Context, operatorID, id int64, permissionIDs []int64) error {
 	role, err := l.get(ctx, id)
 	if err != nil {
 		return err
@@ -369,32 +369,42 @@ func (l *RoleLogic) AssignMenus(ctx context.Context, operatorID, id int64, menuI
 	if err := l.authz.EnsureCanManageRole(ctx, operatorID, role); err != nil {
 		return err
 	}
-	menus, err := l.findMenus(ctx, menuIDs)
+	permissions, err := l.findPermissions(ctx, permissionIDs)
 	if err != nil {
 		return err
 	}
-	if err := l.authz.EnsureCanGrantMenus(ctx, operatorID, menus); err != nil {
+	if err := l.authz.EnsureCanGrantPermissions(ctx, operatorID, permissionCodes(permissions)); err != nil {
 		return err
 	}
-	if err := l.db.WithContext(ctx).Model(role).Association("Menus").Replace(menus); err != nil {
-		return fmt.Errorf("role: 分配菜单失败: %w", err)
+	if err := l.db.WithContext(ctx).Model(role).Association("Permissions").Replace(permissions); err != nil {
+		return fmt.Errorf("role: 分配权限失败: %w", err)
 	}
 	return l.authz.InvalidateRole(ctx, id)
 }
 
-// findMenus 按 ID 加载菜单，任一不存在即报错。
-func (l *RoleLogic) findMenus(ctx context.Context, ids []int64) ([]model.Menu, error) {
+// findPermissions 按 ID 加载权限，任一不存在即报错。
+func (l *RoleLogic) findPermissions(ctx context.Context, ids []int64) ([]model.Permission, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	var menus []model.Menu
-	if err := l.db.WithContext(ctx).Find(&menus, kit.Unique(ids)).Error; err != nil {
-		return nil, fmt.Errorf("role: 查询菜单失败: %w", err)
+	unique := kit.Unique(ids)
+	var permissions []model.Permission
+	if err := l.db.WithContext(ctx).Find(&permissions, unique).Error; err != nil {
+		return nil, fmt.Errorf("role: 查询权限失败: %w", err)
 	}
-	if len(menus) != len(kit.Unique(ids)) {
-		return nil, ErrMenuNotFound
+	if len(permissions) != len(unique) {
+		return nil, ErrPermissionNotFound
 	}
-	return menus, nil
+	return permissions, nil
+}
+
+// permissionCodes 提取权限码集合，供防越权校验使用。
+func permissionCodes(permissions []model.Permission) []string {
+	codes := make([]string, 0, len(permissions))
+	for _, item := range permissions {
+		codes = append(codes, item.Code)
+	}
+	return codes
 }
 
 // RoleOption 是下拉选择使用的角色摘要。

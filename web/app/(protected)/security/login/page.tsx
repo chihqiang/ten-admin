@@ -3,7 +3,6 @@
 import { Suspense } from "react";
 import { LogIn } from "lucide-react";
 
-import { PERMISSIONS } from "@/types/auth";
 import { LoginLogTable } from "@/components/custom/security/login-log";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,7 +17,7 @@ export default function LoginLogPage() {
 }
 
 function LoginLogContent() {
-  const canRead = usePermission(PERMISSIONS.auditLoginList);
+  const canRead = usePermission("system:audit:login:list");
 
   if (!canRead) {
     return (

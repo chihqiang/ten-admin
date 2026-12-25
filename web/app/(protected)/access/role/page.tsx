@@ -2,7 +2,6 @@
 
 import { ListPage } from "@/components/common/list-page";
 import { PageHeader } from "@/components/common/page-header";
-import { PERMISSIONS } from "@/types/auth";
 import { Suspense, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -13,7 +12,7 @@ import {
 } from "nuqs";
 
 import { listRoles, type RoleItem, type RoleListParams } from "@/api/roles";
-import { AssignMenusDialog } from "@/components/custom/roles/assign-menus-dialog";
+import { AssignPermissionsDialog } from "@/components/custom/roles/assign-permissions-dialog";
 import { DeleteRoleDialog } from "@/components/custom/roles/role-action-dialogs";
 import { RoleFilters } from "@/components/custom/roles/role-filters";
 import { RoleFormDialog } from "@/components/custom/roles/role-form-dialog";
@@ -46,7 +45,7 @@ function RolePageContent() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleItem | null>(null);
-  const [menusTarget, setMenusTarget] = useState<RoleItem | null>(null);
+  const [permissionsTarget, setPermissionsTarget] = useState<RoleItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RoleItem | null>(null);
 
   const params: RoleListParams = {
@@ -73,7 +72,7 @@ function RolePageContent() {
 <PermissionButton
             type="button"
             size="sm"
-            permission={PERMISSIONS.roleCreate}
+            permission={"system:role:create"}
             onClick={() => {
               setEditingRole(null);
               setFormOpen(true);
@@ -110,7 +109,7 @@ function RolePageContent() {
               setEditingRole(role);
               setFormOpen(true);
             }}
-            onAssignMenus={setMenusTarget}
+            onAssignPermissions={setPermissionsTarget}
             onDelete={setDeleteTarget}
           />
           <DataPagination
@@ -129,12 +128,12 @@ function RolePageContent() {
         onOpenChange={setFormOpen}
         role={editingRole}
       />
-      <AssignMenusDialog
-        open={Boolean(menusTarget)}
+      <AssignPermissionsDialog
+        open={Boolean(permissionsTarget)}
         onOpenChange={(open) => {
-          if (!open) setMenusTarget(null);
+          if (!open) setPermissionsTarget(null);
         }}
-        role={menusTarget}
+        role={permissionsTarget}
       />
       <DeleteRoleDialog
         open={Boolean(deleteTarget)}

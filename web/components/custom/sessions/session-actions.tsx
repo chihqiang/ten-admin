@@ -1,6 +1,5 @@
 "use client";
 
-import { PERMISSIONS } from "@/types/auth";
 import { LogOut, Users } from "lucide-react";
 
 import type { SessionItem } from "@/api/sessions";
@@ -18,7 +17,7 @@ interface SessionActionsProps {
 }
 
 export function SessionActions({ session, isCurrentSession, isCurrentAccount, onRevoke, onRevokeAccount }: SessionActionsProps) {
-  const canDelete = usePermission(PERMISSIONS.sessionDelete);
+  const canDelete = usePermission("system:session:delete");
   if (!canDelete) return <span className="text-muted-foreground">-</span>;
   if (isCurrentSession) return <Badge variant="secondary">当前会话</Badge>;
 

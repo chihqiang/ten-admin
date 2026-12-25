@@ -79,7 +79,7 @@ type Handlers struct {
 	UserAuthHandler         *userhandler.UserAuthHandler
 	UserSessionHandler      *adminhandler.UserSessionHandler
 	RoleHandler             *adminhandler.RoleHandler
-	MenuHandler             *adminhandler.MenuHandler
+	PermissionHandler       *adminhandler.PermissionHandler
 	DeptHandler             *adminhandler.DeptHandler
 	RegionHandler           *adminhandler.RegionHandler
 	UserRegionHandler       *userhandler.RegionHandler
@@ -118,7 +118,7 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 	userAsset := userlogic.NewUserAssetLogic(core)
 	userAuth := userlogic.NewUserAuthLogic(core)
 	role := adminlogic.NewRoleLogic(core)
-	menu := adminlogic.NewMenuLogic(core)
+	permission := adminlogic.NewPermissionLogic(core)
 	dept := adminlogic.NewDeptLogic(core)
 	region := adminlogic.NewRegionLogic(core)
 	userRegion := userlogic.NewRegionLogic(core)
@@ -146,7 +146,7 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 	userAuthHandler := userhandler.NewUserAuthHandler(userAuth, core, userCaptcha)
 	userSessionHandler := adminhandler.NewUserSessionHandler(core.UserSession)
 	roleHandler := adminhandler.NewRoleHandler(role)
-	menuHandler := adminhandler.NewMenuHandler(menu)
+	permissionHandler := adminhandler.NewPermissionHandler(permission)
 	deptHandler := adminhandler.NewDeptHandler(dept)
 	regionHandler := adminhandler.NewRegionHandler(region)
 	userRegionHandler := userhandler.NewRegionHandler(userRegion)
@@ -171,7 +171,7 @@ func NewHandlers(ctx context.Context, core *svc.ServiceContext) (*Handlers, erro
 		SiteHandler: siteHandler, OAuthHandler: oauthHandler, OAuthClientHandler: oauthClientHandler, OAuthGrantHandler: oauthGrantHandler, AccountHandler: accountHandler,
 		UserHandler: userHandler, UserAssetHandler: userAssetHandler, MyUserAssetHandler: myUserAssetHandler,
 		UserAuthHandler:    userAuthHandler,
-		UserSessionHandler: userSessionHandler, RoleHandler: roleHandler, MenuHandler: menuHandler,
+		UserSessionHandler: userSessionHandler, RoleHandler: roleHandler, PermissionHandler: permissionHandler,
 		DeptHandler: deptHandler, RegionHandler: regionHandler, UserRegionHandler: userRegionHandler,
 		ChannelHandler:     channelHandler,
 		UserAddressHandler: userAddressHandler, AuditHandler: auditHandler,

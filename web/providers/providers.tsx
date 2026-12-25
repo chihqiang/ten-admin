@@ -7,8 +7,7 @@ import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { Toaster } from "@/components/ui/sonner";
 import { queryClient } from "@/lib/query-client";
-import { resetAuthSession } from "@/lib/session";
-import { AUTH_STORAGE_KEY } from "@/types/auth";
+import { resetAuthSession, AUTH_STORAGE_KEY } from "@/lib/session";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   // 其他标签页登出后，本标签页同步清理登录态与查询缓存。

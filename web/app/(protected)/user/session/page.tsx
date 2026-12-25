@@ -48,7 +48,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
-import { PERMISSIONS } from "@/types/auth";
 
 const sessionSearchParams = {
   page: parseAsInteger.withDefault(1),
@@ -182,7 +181,7 @@ function UserSessionContent() {
                 variant="ghost"
                 size="icon"
                 className="size-8"
-                permission={PERMISSIONS.userSessionDelete}
+                permission={"system:user-session:delete"}
                 aria-label="强制下线当前会话"
                 disabled={pendingSession === row.original.sessionId}
                 onClick={() => {
@@ -199,7 +198,7 @@ function UserSessionContent() {
                 variant="ghost"
                 size="icon"
                 className="text-destructive hover:text-destructive size-8"
-                permission={PERMISSIONS.userSessionDelete}
+                permission={"system:user-session:delete"}
                 aria-label="下线该用户全部会话"
                 onClick={() => revokeUserMutation.mutate(row.original.userId)}
               >

@@ -2,30 +2,6 @@ import { ApiError, client } from "@/lib/client";
 import { clearQueryCache } from "@/lib/query-client";
 import { useAuthStore } from "@/lib/stores";
 import type { LoginResult } from "@/api/auth";
-import { AUTH_STORAGE_KEY } from "@/types/auth";
-
-/**
- * 清理会话相关的全部客户端状态：React Query 缓存 + Zustand 登录态。
- * 登出、401、改密后统一走这里，避免只清 token 而把上一个账号的查询缓存
- * 留给下一个账号。
- */
-export function resetAuthSession() {
-  clearQueryCache();
-  useAuthStore.getState().logout();
-}
-
-// 跨标签页刷新锁：同一时刻只允许一个标签页执行刷新令牌轮换。
-/** 跨标签页刷新锁的 Web Locks 名称。 */
-const REFRESH_LOCK_NAME = "ten-admin-refresh";
-/** 刷新锁在 localStorage 中的键（Web Locks 不可用时的回退）。 */
-const REFRESH_LOCK_KEY = "ten-admin-refresh-lock";
-/** 刷新锁有效期，避免标签页崩溃后永久占锁。 */
-const LOCK_TTL_MS = 20_000;
-/** 抢锁失败后的重试间隔。 */
-const WAIT_INTERVAL_MS = 100;
-
-/** 当前标签页进行中的刷新请求，用于合并并发 401。 */
-let refreshPromise: Promise<LoginResult> | null = null;
 
 /** localStorage 中持久化的最小会话信息。 */
 interface PersistedAuthState {
@@ -40,6 +16,43 @@ interface PersistedAuthState {
     /** 登录账号。 */
     account?: LoginResult["account"];
   };
+}
+
+/** 跨标签页刷新锁记录。 */
+interface RefreshLock {
+  /** 锁持有者 ID。 */
+  id: string;
+  /** 锁过期时间戳，单位毫秒。 */
+  expiresAt: number;
+}
+
+/** 认证状态在 localStorage 中的存储键。 */
+export const AUTH_STORAGE_KEY = "ten-admin-auth";
+
+/** 「记住账号」在 localStorage 中的存储键。 */
+export const REMEMBERED_USERNAME_KEY = "ten-admin-remembered-username";
+
+// 跨标签页刷新锁：同一时刻只允许一个标签页执行刷新令牌轮换。
+/** 跨标签页刷新锁的 Web Locks 名称。 */
+const REFRESH_LOCK_NAME = "ten-admin-refresh";
+/** 刷新锁在 localStorage 中的键（Web Locks 不可用时的回退）。 */
+const REFRESH_LOCK_KEY = "ten-admin-refresh-lock";
+/** 刷新锁有效期，避免标签页崩溃后永久占锁。 */
+const LOCK_TTL_MS = 20_000;
+/** 抢锁失败后的重试间隔。 */
+const WAIT_INTERVAL_MS = 100;
+
+/** 当前标签页进行中的刷新请求，用于合并并发 401。 */
+let refreshPromise: Promise<LoginResult> | null = null;
+
+/**
+ * 清理会话相关的全部客户端状态：React Query 缓存 + Zustand 登录态。
+ * 登出、401、改密后统一走这里，避免只清 token 而把上一个账号的查询缓存
+ * 留给下一个账号。
+ */
+export function resetAuthSession() {
+  clearQueryCache();
+  useAuthStore.getState().logout();
 }
 
 /** 从 localStorage 读取已持久化的会话；格式不完整时返回 null。 */
@@ -86,14 +99,6 @@ function syncNewerSessionFromStorage(): LoginResult | null {
 /** 等待指定毫秒。 */
 function sleep(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-/** 跨标签页刷新锁记录。 */
-interface RefreshLock {
-  /** 锁持有者 ID。 */
-  id: string;
-  /** 锁过期时间戳，单位毫秒。 */
-  expiresAt: number;
 }
 
 /** 读取当前刷新锁；不存在或格式非法时返回 null。 */

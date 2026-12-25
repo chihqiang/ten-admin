@@ -18,15 +18,14 @@ func newTestRoleLogic(t *testing.T, database *gormDB) *RoleLogic {
 	return NewRoleLogic(&svc.ServiceContext{DB: database, Authz: newTestAuthorizer(t, database)})
 }
 
-// seedMenu 创建一条按钮菜单（权限码）。
-func seedMenu(t *testing.T, database *gormDB, permission string) model.Menu {
+// seedPermission 创建一条启用权限（权限码）。
+func seedPermission(t *testing.T, database *gormDB, code string) model.Permission {
 	t.Helper()
-	menu := model.Menu{
-		Name: permission, Permission: permission,
-		Type: model.MenuTypeButton, Status: model.StatusEnabled,
+	item := model.Permission{
+		Name: code, Code: code, Status: model.StatusEnabled,
 	}
-	require.NoError(t, database.Create(&menu).Error)
-	return menu
+	require.NoError(t, database.Create(&item).Error)
+	return item
 }
 
 func TestCreateRole(t *testing.T) {
@@ -35,15 +34,15 @@ func TestCreateRole(t *testing.T) {
 	roles := newTestRoleLogic(t, database)
 	operator := ensureOperator(t, database)
 
-	menu := seedMenu(t, database, "order:read")
+	perm := seedPermission(t, database, "order:read")
 	role, err := roles.Create(ctx, operator.ID, &CreateRoleRequest{
-		Code: "  sales  ", Name: "销售", Remark: "只能看订单", MenuIDs: []int64{menu.ID},
+		Code: "  sales  ", Name: "销售", Remark: "只能看订单", PermissionIDs: []int64{perm.ID},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "sales", role.Code, "编码应去除首尾空格")
 	assert.Equal(t, int8(model.StatusEnabled), role.Status)
-	require.Len(t, role.Menus, 1)
-	assert.Equal(t, "order:read", role.Menus[0].Permission)
+	require.Len(t, role.Permissions, 1)
+	assert.Equal(t, "order:read", role.Permissions[0].Code)
 }
 
 func TestCreateRoleValidation(t *testing.T) {
@@ -56,8 +55,8 @@ func TestCreateRoleValidation(t *testing.T) {
 	assert.ErrorIs(t, err, rest.ErrBadRequest)
 	_, err = roles.Create(ctx, operator.ID, &CreateRoleRequest{Code: "x", Name: ""})
 	assert.ErrorIs(t, err, rest.ErrBadRequest)
-	_, err = roles.Create(ctx, operator.ID, &CreateRoleRequest{Code: "x", Name: "x", MenuIDs: []int64{999}})
-	assert.ErrorIs(t, err, ErrMenuNotFound)
+	_, err = roles.Create(ctx, operator.ID, &CreateRoleRequest{Code: "x", Name: "x", PermissionIDs: []int64{999}})
+	assert.ErrorIs(t, err, ErrPermissionNotFound)
 }
 
 func TestCreateRoleDuplicateCode(t *testing.T) {
@@ -85,14 +84,14 @@ func TestUpdateRole(t *testing.T) {
 
 	name := "运维中心"
 	disabled := model.StatusDisabled
-	menu := seedMenu(t, database, "server:restart")
+	perm := seedPermission(t, database, "server:restart")
 	updated, err := roles.Update(ctx, operator.ID, role.ID, &UpdateRoleRequest{
-		Name: &name, Status: &disabled, MenuIDs: []int64{menu.ID},
+		Name: &name, Status: &disabled, PermissionIDs: []int64{perm.ID},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "运维中心", updated.Name)
 	assert.Equal(t, int8(model.StatusDisabled), updated.Status)
-	require.Len(t, updated.Menus, 1)
+	require.Len(t, updated.Permissions, 1)
 
 	// 非法状态被拒绝
 	bad := int8(9)
@@ -144,7 +143,7 @@ func TestDeleteRoleInUseRejected(t *testing.T) {
 	assert.ErrorIs(t, err, ErrRoleInUse)
 }
 
-func TestAssignMenusToRole(t *testing.T) {
+func TestAssignPermissionsToRole(t *testing.T) {
 	database := newTestDB(t)
 	ctx := context.Background()
 	roles := newTestRoleLogic(t, database)
@@ -153,22 +152,22 @@ func TestAssignMenusToRole(t *testing.T) {
 	role, err := roles.Create(ctx, operator.ID, &CreateRoleRequest{Code: "viewer", Name: "只读"})
 	require.NoError(t, err)
 
-	first := seedMenu(t, database, "a:read")
-	second := seedMenu(t, database, "b:read")
+	first := seedPermission(t, database, "a:read")
+	second := seedPermission(t, database, "b:read")
 
-	require.NoError(t, roles.AssignMenus(ctx, operator.ID, role.ID, []int64{first.ID, second.ID}))
+	require.NoError(t, roles.AssignPermissions(ctx, operator.ID, role.ID, []int64{first.ID, second.ID}))
 	updated, err := roles.Get(ctx, operator.ID, role.ID)
 	require.NoError(t, err)
-	assert.Len(t, updated.Menus, 2)
+	assert.Len(t, updated.Permissions, 2)
 
 	// 覆盖为单个
-	require.NoError(t, roles.AssignMenus(ctx, operator.ID, role.ID, []int64{first.ID}))
+	require.NoError(t, roles.AssignPermissions(ctx, operator.ID, role.ID, []int64{first.ID}))
 	updated, err = roles.Get(ctx, operator.ID, role.ID)
 	require.NoError(t, err)
-	require.Len(t, updated.Menus, 1)
-	assert.Equal(t, "a:read", updated.Menus[0].Permission)
+	require.Len(t, updated.Permissions, 1)
+	assert.Equal(t, "a:read", updated.Permissions[0].Code)
 
-	assert.ErrorIs(t, roles.AssignMenus(ctx, operator.ID, role.ID, []int64{999}), ErrMenuNotFound)
+	assert.ErrorIs(t, roles.AssignPermissions(ctx, operator.ID, role.ID, []int64{999}), ErrPermissionNotFound)
 }
 
 func TestListRoles(t *testing.T) {
@@ -220,31 +219,31 @@ func TestRoleOptions(t *testing.T) {
 	assert.NotContains(t, codes, "disabled")
 }
 
-// TestNonSuperCannotGrantMenuBeyondOwn 验证不能把没有的权限码分配给角色。
-func TestNonSuperCannotGrantMenuBeyondOwn(t *testing.T) {
+// TestNonSuperCannotGrantPermissionBeyondOwn 验证不能把没有的权限码分配给角色。
+func TestNonSuperCannotGrantPermissionBeyondOwn(t *testing.T) {
 	database := newTestDB(t)
 	ctx := context.Background()
 	roles := newTestRoleLogic(t, database)
 
-	owned := seedMenu(t, database, "order:read")
+	owned := seedPermission(t, database, "order:read")
 	manager, managerRole := seedRoleAccount(t, database, "manager", "dept", owned)
-	other := seedMenu(t, database, "order:delete")
+	other := seedPermission(t, database, "order:delete")
 
-	err := roles.AssignMenus(ctx, manager.ID, managerRole.ID, []int64{other.ID})
+	err := roles.AssignPermissions(ctx, manager.ID, managerRole.ID, []int64{other.ID})
 	assert.ErrorIs(t, err, ErrGrantExceedsOperator)
 
 	// 自己拥有的权限仍可分配。
-	require.NoError(t, roles.AssignMenus(ctx, manager.ID, managerRole.ID, []int64{owned.ID}))
+	require.NoError(t, roles.AssignPermissions(ctx, manager.ID, managerRole.ID, []int64{owned.ID}))
 
 	// 不能把没有的权限放进新角色。
 	_, err = roles.Create(ctx, manager.ID, &CreateRoleRequest{
-		Code: "sneaky", Name: "越权", MenuIDs: []int64{other.ID},
+		Code: "sneaky", Name: "越权", PermissionIDs: []int64{other.ID},
 	})
 	assert.ErrorIs(t, err, ErrGrantExceedsOperator)
 
 	// 落在自身权限与范围内的角色可以创建。
 	_, err = roles.Create(ctx, manager.ID, &CreateRoleRequest{
-		Code: "delegated", Name: "授权", DataScope: "dept", MenuIDs: []int64{owned.ID},
+		Code: "delegated", Name: "授权", DataScope: "dept", PermissionIDs: []int64{owned.ID},
 	})
 	require.NoError(t, err)
 }
@@ -281,7 +280,7 @@ func TestNonSuperCannotTouchSuperRole(t *testing.T) {
 	name := "被改名的超管"
 	_, err := roles.Update(ctx, manager.ID, admin.ID, &UpdateRoleRequest{Name: &name})
 	assert.ErrorIs(t, err, ErrSuperRoleProtected)
-	assert.ErrorIs(t, roles.AssignMenus(ctx, manager.ID, admin.ID, nil), ErrSuperRoleProtected)
+	assert.ErrorIs(t, roles.AssignPermissions(ctx, manager.ID, admin.ID, nil), ErrSuperRoleProtected)
 	assert.ErrorIs(t, roles.Delete(ctx, manager.ID, admin.ID), ErrRoleBuiltIn)
 
 	// 超级管理员也不能禁用超管角色，避免全员失去超管身份。

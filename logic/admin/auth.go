@@ -120,7 +120,7 @@ func (r *LoginRequest) Validate() error {
 }
 
 // LoginResult 是登录结果。
-// LoginResult 只包含会话与账号快照；权限、菜单与超级标记由 Profile 返回。
+// LoginResult 只包含会话与账号快照；角色、权限与超级标记由 Profile 返回。
 type LoginResult struct {
 	Token            string        `json:"token"`
 	ExpiresAt        time.Time     `json:"expiresAt"`
@@ -592,12 +592,11 @@ type ProfileResult struct {
 	Account     model.Account `json:"account"`
 	Roles       []string      `json:"roles"`
 	Permissions []string      `json:"permissions"`
-	Menus       []model.Menu  `json:"menus"`
 	// Super 表示账号是否拥有超级角色；前端据此与后端一致地放行按钮。
 	Super bool `json:"super"`
 }
 
-// Profile 返回当前账号、角色、权限码与菜单树。
+// Profile 返回当前账号、角色与权限码。
 func (l *AuthLogic) Profile(ctx context.Context, uid int64) (*ProfileResult, error) {
 	var account model.Account
 	if err := l.db.WithContext(ctx).First(&account, uid).Error; err != nil {
@@ -609,10 +608,6 @@ func (l *AuthLogic) Profile(ctx context.Context, uid int64) (*ProfileResult, err
 		return nil, err
 	}
 
-	menus, err := l.menus(ctx, uid, grant)
-	if err != nil {
-		return nil, err
-	}
 	account.Password = ""
 	if account.PasswordExpired(l.passwords.ExpireDays()) {
 		account.MustChangePassword = true
@@ -621,39 +616,11 @@ func (l *AuthLogic) Profile(ctx context.Context, uid int64) (*ProfileResult, err
 		Account:     account,
 		Roles:       grant.Roles,
 		Permissions: grant.Perms,
-		Menus:       menus,
 		Super:       grant.HasRole(l.superRoles()),
 	}, nil
 }
 
-// menus 返回账号的菜单树。超级角色可见全部菜单，其余账号只看到其角色关联的菜单。
-func (l *AuthLogic) menus(ctx context.Context, uid int64, grant authz.Grant) ([]model.Menu, error) {
-	var rows []model.Menu
-	query := l.db.WithContext(ctx).
-		Where("status = ? AND type = ?", model.StatusEnabled, model.MenuTypeMenu).
-		Order("sort ASC, id ASC")
-	if !grant.HasRole(l.superRoles()) {
-		query = query.Where("id IN (?)",
-			l.db.Model(&model.Menu{}).
-				Joins(fmt.Sprintf("JOIN %s ON %s.menu_id = %s.id", model.TableRoleMenus, model.TableRoleMenus, model.TableMenus)).
-				Joins(fmt.Sprintf("JOIN %s ON %s.role_id = %s.role_id", model.TableAccountRoles, model.TableAccountRoles, model.TableRoleMenus)).
-				Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.role_id AND %s.status = ? AND %s.deleted_at IS NULL",
-					model.TableRoles, model.TableRoles, model.TableRoleMenus, model.TableRoles, model.TableRoles),
-					model.StatusEnabled).
-				Where(model.TableAccountRoles+".account_id = ?", uid).
-				Select(model.TableMenus+".id"))
-	}
-	if err := query.Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("auth: 查询菜单失败: %w", err)
-	}
-	return kit.BuildTree(rows,
-		func(m model.Menu) int64 { return m.ID },
-		func(m model.Menu) int64 { return m.ParentID },
-		func(m *model.Menu, children []model.Menu) { m.Children = children },
-	), nil
-}
-
-// superRoles 暴露给菜单查询使用的超级角色列表。
+// superRoles 暴露给 profile 使用的超级角色列表。
 func (l *AuthLogic) superRoles() []string { return l.authz.SuperRoles() }
 
 // enforcePasswordExpiry 在登录/刷新时把过期密码标记为必须修改。

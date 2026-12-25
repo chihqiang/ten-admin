@@ -1,6 +1,5 @@
 "use client";
 
-import { PERMISSIONS } from "@/types/auth";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 
 import type { RegionItem } from "@/api/regions";
@@ -16,9 +15,9 @@ interface RegionActionsProps {
 }
 
 export function RegionActions({ region, onAddChild, onEdit, onDelete }: RegionActionsProps) {
-  const canCreate = usePermission(PERMISSIONS.regionCreate);
-  const canUpdate = usePermission(PERMISSIONS.regionUpdate);
-  const canDelete = usePermission(PERMISSIONS.regionDelete);
+  const canCreate = usePermission("system:region:create");
+  const canUpdate = usePermission("system:region:update");
+  const canDelete = usePermission("system:region:delete");
   const hasChildren = Boolean(region.children?.length);
   const actions: RowAction[] = [];
   if (canCreate && region.level < 3 && region.status === 1) actions.push({ label: "新增下级", icon: Plus, onClick: () => onAddChild(region) });

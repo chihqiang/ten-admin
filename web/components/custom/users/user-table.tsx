@@ -26,7 +26,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
-import { PERMISSIONS } from "@/types/auth";
 
 const features = tableFeatures({});
 const helper = createColumnHelper<typeof features, UserItem>();
@@ -151,7 +150,7 @@ export function UserTable({
                 variant="ghost"
                 size="icon"
                 className="size-8"
-                permission={PERMISSIONS.userList}
+                permission={"system:user:list"}
                 aria-label="查看资产流水"
                 onClick={() => onViewAssets(row.original)}
               >
@@ -162,7 +161,7 @@ export function UserTable({
                 variant="ghost"
                 size="icon"
                 className="size-8"
-                permission={PERMISSIONS.userAssetAdjust}
+                permission={"system:user:asset-adjust"}
                 aria-label="资产调账"
                 onClick={() => onAdjustAsset(row.original)}
               >
@@ -173,7 +172,7 @@ export function UserTable({
                 variant="ghost"
                 size="icon"
                 className="size-8"
-                permission={PERMISSIONS.userUpdate}
+                permission={"system:user:update"}
                 aria-label="编辑用户"
                 onClick={() => onEdit(row.original)}
               >
@@ -184,7 +183,7 @@ export function UserTable({
                 variant="ghost"
                 size="icon"
                 className="size-8"
-                permission={PERMISSIONS.userUpdate}
+                permission={"system:user:update"}
                 aria-label={row.original.status === 1 ? "禁用用户" : "启用用户"}
                 onClick={() =>
                   onToggleStatus(row.original, row.original.status === 1 ? 0 : 1)
@@ -197,7 +196,7 @@ export function UserTable({
                 variant="ghost"
                 size="icon"
                 className="size-8"
-                permission={PERMISSIONS.userResetPassword}
+                permission={"system:user:reset-password"}
                 aria-label="重置密码"
                 onClick={() => onResetPassword(row.original)}
               >
@@ -208,7 +207,7 @@ export function UserTable({
                 variant="ghost"
                 size="icon"
                 className="text-destructive hover:text-destructive size-8"
-                permission={PERMISSIONS.userDelete}
+                permission={"system:user:delete"}
                 aria-label="删除用户"
                 onClick={() => onDelete(row.original)}
               >

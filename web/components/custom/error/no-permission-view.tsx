@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { ROUTES } from "@/types/route";
+import { ROUTES } from "@/lib/nav";
 
 export function NoPermissionView() {
   return (

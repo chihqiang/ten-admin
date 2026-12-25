@@ -133,8 +133,8 @@ func ensureOperator(t *testing.T, database *gorm.DB) model.Account {
 	return seedOperator(t, database)
 }
 
-// seedRoleAccount 创建带指定数据范围与菜单的普通账号（非超级管理员）。
-func seedRoleAccount(t *testing.T, database *gorm.DB, username, scope string, menus ...model.Menu) (model.Account, model.Role) {
+// seedRoleAccount 创建带指定数据范围与权限的普通账号（非超级管理员）。
+func seedRoleAccount(t *testing.T, database *gorm.DB, username, scope string, permissions ...model.Permission) (model.Account, model.Role) {
 	t.Helper()
 	if scope == "" {
 		scope = "self"
@@ -144,8 +144,8 @@ func seedRoleAccount(t *testing.T, database *gorm.DB, username, scope string, me
 		Status: model.StatusEnabled, DataScope: scope,
 	}
 	require.NoError(t, database.Create(&role).Error)
-	if len(menus) > 0 {
-		require.NoError(t, database.Model(&role).Association("Menus").Replace(menus))
+	if len(permissions) > 0 {
+		require.NoError(t, database.Model(&role).Association("Permissions").Replace(permissions))
 	}
 	account := seedAccount(t, database, username, username+"12345", model.StatusEnabled)
 	require.NoError(t, database.Model(&account).Association("Roles").Replace([]model.Role{role}))
@@ -211,22 +211,16 @@ func TestLoginTrimsUsername(t *testing.T) {
 
 // --- 当前账号与改密 ---
 
-func TestProfileReturnsRolesPermissionsMenus(t *testing.T) {
+func TestProfileReturnsRolesPermissions(t *testing.T) {
 	database := newTestDB(t)
 	ctx := context.Background()
 
-	menuRoot := model.Menu{Name: "系统管理", Type: model.MenuTypeMenu, Status: model.StatusEnabled, Sort: 1}
-	require.NoError(t, database.Create(&menuRoot).Error)
-	menuChild := model.Menu{
-		ParentID: menuRoot.ID, Name: "账号管理", Path: "/access/account",
-		Permission: "system:account:list", Type: model.MenuTypeMenu, Status: model.StatusEnabled, Sort: 1,
-	}
-	require.NoError(t, database.Create(&menuChild).Error)
-
+	perm := model.Permission{Code: "system:account:list", Name: "账号管理", Status: model.StatusEnabled}
+	require.NoError(t, database.Create(&perm).Error)
 	role := model.Role{Code: "viewer", Name: "只读", Status: model.StatusEnabled}
 	require.NoError(t, database.Create(&role).Error)
-	require.NoError(t, database.Model(&role).Association("Menus").
-		Replace([]model.Menu{menuRoot, menuChild}))
+	require.NoError(t, database.Model(&role).Association("Permissions").
+		Replace([]model.Permission{perm}))
 
 	account := seedAccount(t, database, "viewer1", "viewer123", model.StatusEnabled)
 	require.NoError(t, database.Model(&account).Association("Roles").Replace([]model.Role{role}))
@@ -237,28 +231,20 @@ func TestProfileReturnsRolesPermissionsMenus(t *testing.T) {
 
 	assert.Equal(t, []string{"viewer"}, profile.Roles)
 	assert.Equal(t, []string{"system:account:list"}, profile.Permissions)
-	require.Len(t, profile.Menus, 1)
-	assert.Equal(t, "系统管理", profile.Menus[0].Name)
-	require.Len(t, profile.Menus[0].Children, 1)
-	assert.Equal(t, "账号管理", profile.Menus[0].Children[0].Name)
+	assert.False(t, profile.Super)
 }
 
-func TestProfileSuperRoleSeesAllMenus(t *testing.T) {
+func TestProfileSuperRole(t *testing.T) {
 	database := newTestDB(t)
 	ctx := context.Background()
 
-	for _, name := range []string{"菜单A", "菜单B"} {
-		require.NoError(t, database.Create(&model.Menu{
-			Name: name, Type: model.MenuTypeMenu, Status: model.StatusEnabled,
-		}).Error)
-	}
 	account := seedAccount(t, database, "root", "root12345", model.StatusEnabled,
 		model.Role{Code: "admin", Name: "超级管理员", Status: model.StatusEnabled})
 
 	auth := newTestAuthLogic(t, database)
 	profile, err := auth.Profile(ctx, account.ID)
 	require.NoError(t, err)
-	assert.Len(t, profile.Menus, 2, "超级角色应看到全部菜单")
+	assert.True(t, profile.Super, "超级角色应在 profile 中标记 super")
 }
 
 func TestChangePassword(t *testing.T) {

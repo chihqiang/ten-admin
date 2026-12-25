@@ -315,7 +315,7 @@ ten_oauth_client_grant_types
 Scope 目录和 claim 映射由代码维护：
 
 ```text
-core/permission/oauth_scope.go
+core/oauth2/scope.go
 ```
 
 新增 scope 需要随版本发布。
@@ -368,8 +368,7 @@ model/oauth.go
 
 ```text
 core/repository/oauth/
-core/oidc/
-core/permission/oauth_scope.go
+core/oauth2/
 logic/common/oauth.go
 logic/admin/oauth.go
 logic/admin/oauth_grant.go
