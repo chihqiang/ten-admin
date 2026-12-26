@@ -262,10 +262,13 @@ function OnlinePageContent() {
                       <TableHead
                         key={header.id}
                         className={
-                          MOBILE_HIDDEN_COLUMNS.has(header.column.id)
-                            ? "hidden md:table-cell"
-                            : undefined
-                        }
+                  [
+                    MOBILE_HIDDEN_COLUMNS.has(header.column.id) ? "hidden md:table-cell" : "",
+                    header.column.id === "actions" ? "text-right" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                       >
                         {header.isPlaceholder
                           ? null

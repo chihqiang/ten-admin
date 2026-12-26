@@ -140,6 +140,11 @@ export function updateRole(id: number, payload: UpdateRolePayload) {
   return client.put<RoleItem>(`roles/${id}`, payload);
 }
 
+/** 更新角色数据范围。 */
+export function updateRoleDataScope(id: number, dataScope: DataScope) {
+  return client.put<RoleItem>(`roles/${id}`, { dataScope });
+}
+
 /** 删除角色。 */
 export function deleteRole(id: number) {
   return client.delete<{ ok: boolean }>(`roles/${id}`);

@@ -180,7 +180,7 @@ function UserSessionContent() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-8"
+                className="text-muted-foreground hover:bg-primary/10 hover:text-primary size-8 rounded-lg"
                 permission={"system:user-session:delete"}
                 aria-label="强制下线当前会话"
                 disabled={pendingSession === row.original.sessionId}
@@ -191,18 +191,18 @@ function UserSessionContent() {
                   });
                 }}
               >
-                <LogOut className="size-3.5" />
+                <LogOut className="size-4" />
               </PermissionButton>
               <PermissionButton
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="text-destructive hover:text-destructive size-8"
+                className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive size-8 rounded-lg"
                 permission={"system:user-session:delete"}
                 aria-label="下线该用户全部会话"
                 onClick={() => revokeUserMutation.mutate(row.original.userId)}
               >
-                <UserX className="size-3.5" />
+                <UserX className="size-4" />
               </PermissionButton>
             </div>
           ),
@@ -310,10 +310,13 @@ function UserSessionContent() {
                       <TableHead
                         key={header.id}
                         className={
-                          MOBILE_HIDDEN_COLUMNS.has(header.column.id)
-                            ? "hidden md:table-cell"
-                            : undefined
-                        }
+                  [
+                    MOBILE_HIDDEN_COLUMNS.has(header.column.id) ? "hidden md:table-cell" : "",
+                    header.column.id === "actions" ? "text-right" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                       >
                         {header.isPlaceholder
                           ? null

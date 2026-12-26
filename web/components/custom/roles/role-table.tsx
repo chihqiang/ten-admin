@@ -38,6 +38,7 @@ interface RoleTableProps {
   onRetry: () => void;
   onEdit: (role: RoleItem) => void;
   onAssignPermissions: (role: RoleItem) => void;
+  onAssignDataScope: (role: RoleItem) => void;
   onDelete: (role: RoleItem) => void;
 }
 
@@ -49,6 +50,7 @@ export function RoleTable({
   onRetry,
   onEdit,
   onAssignPermissions,
+  onAssignDataScope,
   onDelete,
 }: RoleTableProps) {
   const columns = useMemo(
@@ -104,12 +106,13 @@ export function RoleTable({
               role={row.original}
               onEdit={onEdit}
               onAssignPermissions={onAssignPermissions}
+              onAssignDataScope={onAssignDataScope}
               onDelete={onDelete}
             />
           ),
         }),
       ]),
-    [onEdit, onAssignPermissions, onDelete]
+    [onEdit, onAssignPermissions, onAssignDataScope, onDelete]
   );
 
   const table = useTable({
@@ -127,7 +130,12 @@ export function RoleTable({
               <TableHead
                 key={header.id}
                 className={
-                  MOBILE_HIDDEN_COLUMNS.has(header.column.id) ? "hidden md:table-cell" : undefined
+                  [
+                    MOBILE_HIDDEN_COLUMNS.has(header.column.id) ? "hidden md:table-cell" : "",
+                    header.column.id === "actions" ? "text-right" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
                 }
               >
                 {header.isPlaceholder

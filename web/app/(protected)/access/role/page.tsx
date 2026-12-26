@@ -13,6 +13,7 @@ import {
 
 import { listRoles, type RoleItem, type RoleListParams } from "@/api/roles";
 import { AssignPermissionsDialog } from "@/components/custom/roles/assign-permissions-dialog";
+import { DataScopeDialog } from "@/components/custom/roles/data-scope-dialog";
 import { DeleteRoleDialog } from "@/components/custom/roles/role-action-dialogs";
 import { RoleFilters } from "@/components/custom/roles/role-filters";
 import { RoleFormDialog } from "@/components/custom/roles/role-form-dialog";
@@ -46,6 +47,7 @@ function RolePageContent() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleItem | null>(null);
   const [permissionsTarget, setPermissionsTarget] = useState<RoleItem | null>(null);
+  const [dataScopeTarget, setDataScopeTarget] = useState<RoleItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RoleItem | null>(null);
 
   const params: RoleListParams = {
@@ -110,6 +112,7 @@ function RolePageContent() {
               setFormOpen(true);
             }}
             onAssignPermissions={setPermissionsTarget}
+            onAssignDataScope={setDataScopeTarget}
             onDelete={setDeleteTarget}
           />
           <DataPagination
@@ -135,6 +138,15 @@ function RolePageContent() {
         }}
         role={permissionsTarget}
       />
+      {dataScopeTarget ? (
+        <DataScopeDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDataScopeTarget(null);
+          }}
+          role={dataScopeTarget}
+        />
+      ) : null}
       <DeleteRoleDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {

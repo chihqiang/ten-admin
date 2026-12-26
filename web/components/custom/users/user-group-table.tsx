@@ -99,23 +99,23 @@ export function UserGroupTable({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-8"
+                className="text-muted-foreground hover:bg-primary/10 hover:text-primary size-8 rounded-lg"
                 permission={"system:user-group:update"}
                 aria-label="编辑用户组"
                 onClick={() => onEdit(row.original)}
               >
-                <Pencil className="size-3.5" />
+                <Pencil className="size-4" />
               </PermissionButton>
               <PermissionButton
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="text-destructive hover:text-destructive size-8"
+                className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive size-8 rounded-lg"
                 permission={"system:user-group:delete"}
                 aria-label="删除用户组"
                 onClick={() => onDelete(row.original)}
               >
-                <Trash2 className="size-3.5" />
+                <Trash2 className="size-4" />
               </PermissionButton>
             </div>
           ),
@@ -135,9 +135,12 @@ export function UserGroupTable({
               <TableHead
                 key={header.id}
                 className={
-                  MOBILE_HIDDEN_COLUMNS.has(header.column.id)
-                    ? "hidden md:table-cell"
-                    : undefined
+                  [
+                    MOBILE_HIDDEN_COLUMNS.has(header.column.id) ? "hidden md:table-cell" : "",
+                    header.column.id === "actions" ? "text-right" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
                 }
               >
                 {header.isPlaceholder
