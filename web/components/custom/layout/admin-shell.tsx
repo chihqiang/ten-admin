@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -12,6 +12,8 @@ import {
   KeyRound,
   LogOut,
   Menu as MenuToggleIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
   UserRound,
 } from "lucide-react";
 
@@ -42,6 +44,18 @@ import { useLogout } from "@/hooks/use-logout";
 import { findNavTrail, ROUTES, routeTitle, type NavNode } from "@/lib/nav";
 import { buildVisibleNav } from "@/lib/permissions";
 import { useAuthStore } from "@/lib/stores";
+import { cn } from "@/lib/utils";
+
+const SIDEBAR_COLLAPSED_KEY = "ten-admin-sidebar-collapsed";
+
+function readSidebarCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** 管理台整体布局。 */
 export function AdminShell({ children }: { children: React.ReactNode }) {
@@ -51,6 +65,17 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const navNodes = useMemo(() => buildVisibleNav(permissions, isSuper), [permissions, isSuper]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+
+  const toggleSidebar = useCallback(() => {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+    } catch {
+      // localStorage 不可用时只保留当前会话状态。
+    }
+  }, [sidebarCollapsed]);
 
   const trail = findNavTrail(navNodes, pathname);
   const pageTitle = trail.at(-1)?.name ?? routeTitle(pathname) ?? "控制台";
@@ -58,15 +83,22 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   useDocumentTitle(pageTitle);
 
   return (
-    <div className="bg-muted/30 relative min-h-svh bg-[radial-gradient(circle_at_top_right,rgba(120,120,120,0.10),transparent_34%)] lg:grid lg:grid-cols-[16.5rem_minmax(0,1fr)]">
-      <aside className="bg-background/80 hidden border-r border-border/70 backdrop-blur-xl lg:block">
-        <div className="sticky top-0 h-svh">
-          <SidebarContent nodes={navNodes} />
+    <div
+      className={cn(
+        "app-shell-bg bg-background relative min-h-svh transition-[grid-template-columns] duration-200 ease-out lg:grid",
+        sidebarCollapsed
+          ? "lg:grid-cols-[4.5rem_minmax(0,1fr)]"
+          : "lg:grid-cols-[16.5rem_minmax(0,1fr)]"
+      )}
+    >
+      <aside className="bg-sidebar/70 border-border/60 hidden border-r backdrop-blur-xl lg:block">
+        <div className="sticky top-0 h-svh overflow-hidden">
+          <SidebarContent nodes={navNodes} collapsed={sidebarCollapsed} />
         </div>
       </aside>
 
       <div className="flex min-h-svh min-w-0 flex-col">
-        <header className="bg-background/80 sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-border/70 px-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)] backdrop-blur-xl md:gap-3 md:px-6">
+        <header className="bg-background/70 border-border/60 sticky top-0 z-20 flex h-16 items-center gap-2 border-b px-4 shadow-[0_1px_3px_rgba(37,99,235,0.08)] backdrop-blur-xl md:gap-3 md:px-6">
           <Button
             type="button"
             variant="ghost"
@@ -76,6 +108,22 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             onClick={() => setMobileOpen(true)}
           >
             <MenuToggleIcon className="size-5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="hidden rounded-lg lg:inline-flex"
+            aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"}
+            aria-expanded={!sidebarCollapsed}
+            title={sidebarCollapsed ? "展开菜单" : "收起菜单"}
+            onClick={toggleSidebar}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="size-5" />
+            ) : (
+              <PanelLeftClose className="size-5" />
+            )}
           </Button>
 
           <div className="min-w-0 flex-1">
@@ -113,7 +161,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           <UserMenu onChangePassword={() => setPasswordOpen(true)} />
         </header>
 
-        <div className="bg-background/70 sticky top-16 z-10 border-b border-border/60 px-4 py-1.5 backdrop-blur-xl md:px-6">
+        <div className="bg-background/50 border-border/50 sticky top-16 z-10 border-b px-4 py-1.5 backdrop-blur-xl md:px-6">
           <RouteTabs />
         </div>
 
@@ -139,36 +187,55 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 function SidebarContent({
   nodes,
   onNavigate,
+  collapsed = false,
 }: {
   nodes: NavNode[];
   onNavigate?: () => void;
+  collapsed?: boolean;
 }) {
   return (
-    <div className="from-background to-muted/30 flex h-full flex-col bg-gradient-to-b">
-      <div className="flex h-16 items-center border-b border-border/70 px-4">
+    <div className="from-blue-500/[0.07] via-background to-emerald-400/[0.05] dark:from-primary/10 dark:via-sidebar dark:to-emerald-400/[0.04] flex h-full flex-col bg-gradient-to-b">
+      <div
+        className={cn(
+          "flex h-16 items-center border-b border-border/70",
+          collapsed ? "justify-center px-2" : "px-4"
+        )}
+      >
         <Link
           href={ROUTES.dashboard}
           onClick={onNavigate}
+          title={collapsed ? "Ten Admin" : undefined}
           className="group flex items-center gap-2.5"
         >
-          <span className="bg-primary text-primary-foreground shadow-primary/20 flex size-9 items-center justify-center rounded-xl shadow-sm transition-transform group-hover:scale-[1.03]">
+          <span className="brand-gradient flex size-9 shrink-0 items-center justify-center rounded-xl text-white shadow-lg shadow-blue-600/25 transition-transform group-hover:scale-[1.05]">
             <GalleryVerticalEnd className="size-4" />
           </span>
-          <span className="flex flex-col leading-none">
-            <span className="text-sm font-semibold tracking-tight">Ten Admin</span>
-            <span className="text-muted-foreground mt-1 text-[10px]">管理控制台</span>
-          </span>
+          {collapsed ? null : (
+            <span className="flex flex-col leading-none">
+              <span className="text-sm font-semibold tracking-tight">Ten Admin</span>
+              <span className="text-muted-foreground mt-1 text-[10px]">管理控制台</span>
+            </span>
+          )}
         </Link>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-4">
-        <SidebarNav nodes={nodes} onNavigate={onNavigate} />
+      <div className={cn("flex-1 overflow-y-auto py-4", collapsed ? "px-2" : "px-3")}>
+        <SidebarNav nodes={nodes} onNavigate={onNavigate} collapsed={collapsed} />
       </div>
 
-      <div className="text-muted-foreground flex items-center justify-between border-t border-border/70 px-4 py-3 text-[11px]">
-        <span>Ten Admin</span>
-        <span className="bg-muted/60 rounded-full border px-1.5 py-0.5 font-mono text-[10px]">v0.1</span>
-      </div>
+      {collapsed ? (
+        <div className="text-muted-foreground flex items-center justify-center border-t border-border/70 py-3 text-[11px]">
+          <span className="bg-muted/60 rounded-full border px-1.5 py-0.5 font-mono text-[10px]">v0.1</span>
+        </div>
+      ) : (
+        <div className="text-muted-foreground flex items-center justify-between border-t border-border/70 px-4 py-3 text-[11px]">
+          <span className="flex items-center gap-1.5">
+            <span className="brand-gradient size-1.5 rounded-full" />
+            Ten Admin
+          </span>
+          <span className="bg-muted/60 rounded-full border px-1.5 py-0.5 font-mono text-[10px]">v0.1</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -60,7 +60,7 @@ export default function LoginPage() {
       <main className="relative flex min-h-svh flex-col p-6 md:p-10">
         <header className="flex items-center justify-between">
           <Link href={ROUTES.dashboard} className="flex items-center gap-2.5 font-medium">
-            <span className="bg-primary text-primary-foreground flex size-9 items-center justify-center rounded-xl shadow-sm">
+            <span className="brand-gradient flex size-9 items-center justify-center rounded-xl text-white shadow-lg shadow-blue-600/25">
               <GalleryVerticalEnd className="size-4" />
             </span>
             <span className="flex flex-col leading-none">
@@ -83,11 +83,11 @@ export default function LoginPage() {
         </footer>
       </main>
 
-      <aside className="relative hidden overflow-hidden bg-[#09090b] text-white lg:flex lg:flex-col lg:justify-between">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_15%,rgba(255,255,255,0.14),transparent_32%),radial-gradient(circle_at_85%_80%,rgba(255,255,255,0.08),transparent_35%)]" />
-        <div className="pointer-events-none absolute inset-0 opacity-[0.16] [background-image:linear-gradient(to_right,rgba(255,255,255,.35)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,.35)_1px,transparent_1px)] [background-size:36px_36px]" />
-        <div className="pointer-events-none absolute -top-24 -right-24 size-72 rounded-full border border-white/10" />
-        <div className="pointer-events-none absolute top-24 right-10 size-40 rounded-full border border-white/10" />
+      <aside className="relative hidden overflow-hidden bg-[#0a1024] text-white lg:flex lg:flex-col lg:justify-between">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_10%,rgba(37,99,235,0.5),transparent_42%),radial-gradient(circle_at_85%_75%,rgba(59,130,246,0.35),transparent_44%),radial-gradient(circle_at_60%_105%,rgba(35,184,148,0.22),transparent_40%)]" />
+        <div className="pointer-events-none absolute inset-0 opacity-[0.12] [background-image:linear-gradient(to_right,rgba(255,255,255,.35)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,.35)_1px,transparent_1px)] [background-size:36px_36px] [mask-image:radial-gradient(circle_at_50%_40%,black,transparent_75%)]" />
+        <div className="pointer-events-none absolute -top-24 -right-24 size-72 rounded-full border border-white/10 bg-white/[0.03]" />
+        <div className="pointer-events-none absolute top-24 right-10 size-40 rounded-full border border-white/10 bg-white/[0.02]" />
 
         <div className="relative z-10 flex items-center gap-2 px-10 pt-10 text-sm text-white/70">
           <Sparkles className="size-4" />
@@ -107,8 +107,8 @@ export default function LoginPage() {
           <div className="mt-10 space-y-5">
             {features.map(({ icon: Icon, title, description }) => (
               <div key={title} className="flex gap-3.5">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5">
-                  <Icon className="size-4 text-white/80" />
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-gradient-to-br from-white/15 to-white/5 shadow-inner">
+                  <Icon className="size-4 text-white/90" />
                 </div>
                 <div>
                   <p className="text-sm font-medium">{title}</p>

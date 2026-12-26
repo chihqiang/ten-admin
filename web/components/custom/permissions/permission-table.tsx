@@ -8,7 +8,7 @@ import {
   useTable,
 } from "@tanstack/react-table";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Trash2 } from "lucide-react";
+import { Lock, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { setPermissionStatus, type PermissionItem } from "@/api/permissions";
@@ -144,22 +144,35 @@ export function PermissionTable({
           cell: ({ row }) => {
             const item = row.original;
             const actions: RowAction[] = [];
-            if (canUpdate) {
-              actions.push({
-                label: item.builtIn ? "内置权限不可编辑" : "编辑权限",
-                icon: Pencil,
-                disabled: item.builtIn,
-                onClick: () => onEdit(item),
-              });
-            }
-            if (canDelete) {
-              actions.push({
-                label: item.builtIn ? "内置权限不可删除" : "删除权限",
-                icon: Trash2,
-                destructive: !item.builtIn,
-                disabled: item.builtIn,
-                onClick: () => onDelete(item),
-              });
+            if (item.builtIn) {
+              // 内置权限不可编辑、删除；保留一个可点击的说明按钮，避免出现无响应的禁用按钮。
+              if (canUpdate || canDelete) {
+                actions.push({
+                  label: "内置权限仅支持启用/禁用",
+                  icon: Lock,
+                  onClick: () =>
+                    toast.info("内置权限仅支持启用/禁用", {
+                      description:
+                        "内置权限由系统代码定义，权限码用于路由与授权校验，不能编辑或删除；如需自定义权限请点击「新增权限」。",
+                    }),
+                });
+              }
+            } else {
+              if (canUpdate) {
+                actions.push({
+                  label: "编辑权限",
+                  icon: Pencil,
+                  onClick: () => onEdit(item),
+                });
+              }
+              if (canDelete) {
+                actions.push({
+                  label: "删除权限",
+                  icon: Trash2,
+                  destructive: true,
+                  onClick: () => onDelete(item),
+                });
+              }
             }
             return <RowActions actions={actions} />;
           },

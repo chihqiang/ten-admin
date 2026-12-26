@@ -78,7 +78,7 @@ function PermissionPageContent() {
       header={(
         <PageHeader
           title="权限管理"
-          description="维护权限目录；内置权限仅支持启用/禁用。"
+          description="维护权限目录；内置权限由系统内置，仅支持启用/禁用。"
           refreshing={permissionsQuery.isFetching}
           onRefresh={() => void permissionsQuery.refetch()}
         >

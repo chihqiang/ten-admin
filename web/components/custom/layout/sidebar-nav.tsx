@@ -8,6 +8,13 @@ import { usePathname } from "next/navigation";
 import { normalizeAppPath } from "@/lib/app-path";
 
 import { SearchInput } from "@/components/common/search-input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { isNavActive, ROUTES, type NavNode } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
@@ -70,10 +77,12 @@ function collectSearchItems(nodes: NavNode[], ancestors: string[] = []): NavSear
 interface SidebarNavProps {
   nodes: NavNode[];
   onNavigate?: () => void;
+  /** 折叠为仅图标模式。 */
+  collapsed?: boolean;
 }
 
 /** 左侧导航。 */
-export function SidebarNav({ nodes, onNavigate }: SidebarNavProps) {
+export function SidebarNav({ nodes, onNavigate, collapsed = false }: SidebarNavProps) {
   const pathname = normalizeAppPath(usePathname());
   const [query, setQuery] = useState("");
   // 显式展开/收起覆盖自动状态；默认只展开当前页面所在分组。
@@ -103,60 +112,78 @@ export function SidebarNav({ nodes, onNavigate }: SidebarNavProps) {
     .find((node) => node.path === ROUTES.dashboard);
 
   return (
-    <div className="space-y-4">
-      <SearchInput
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        placeholder="搜索导航"
-        aria-label="搜索导航"
-      />
+    <div className={cn(collapsed ? "space-y-0" : "space-y-4")}>
+      {collapsed ? null : (
+        <SearchInput
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="搜索导航"
+          aria-label="搜索导航"
+        />
+      )}
 
-      {normalizedQuery ? (
+      {!collapsed && normalizedQuery ? (
         <div className="space-y-1">
           <p className="text-muted-foreground px-3 py-1 text-xs">
             {searchResults.length > 0 ? `找到 ${searchResults.length} 个页面` : "没有匹配的页面"}
           </p>
-          {searchResults.map((item) => (
-            <Link
-              key={item.node.id}
-              href={item.node.path}
-              onClick={() => {
-                setQuery("");
-                onNavigate?.();
-              }}
-              className={cn(
-                "hover:bg-accent/70 hover:text-accent-foreground flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all",
-                isNavActive(pathname, item.node.path)
-                  ? "bg-primary/10 text-primary shadow-primary/10 font-medium shadow-xs ring-1 ring-primary/15 ring-inset"
-                  : "text-muted-foreground"
-              )}
-            >
-              {iconFor(item.node)}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{item.node.name}</span>
-                {item.group ? (
-                  <span className="text-muted-foreground block truncate text-[11px]">
-                    {item.group}
-                  </span>
-                ) : null}
-              </span>
-            </Link>
-          ))}
+          {searchResults.map((item) => {
+            const active = isNavActive(pathname, item.node.path);
+            return (
+              <Link
+                key={item.node.id}
+                href={item.node.path}
+                onClick={() => {
+                  setQuery("");
+                  onNavigate?.();
+                }}
+                className={cn(
+                  "flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-all",
+                  active
+                    ? "brand-gradient font-medium text-white shadow-md shadow-blue-600/25"
+                    : "text-muted-foreground hover:bg-primary/10 hover:text-primary"
+                )}
+              >
+                {iconFor(item.node)}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{item.node.name}</span>
+                  {item.group ? (
+                    <span
+                      className={cn(
+                        "block truncate text-[11px]",
+                        active ? "text-white/75" : "text-muted-foreground"
+                      )}
+                    >
+                      {item.group}
+                    </span>
+                  ) : null}
+                </span>
+              </Link>
+            );
+          })}
         </div>
       ) : (
-        <nav className="flex flex-col gap-5">
-          {dashboard && (
-            <div className="space-y-1">
-              <p className="text-muted-foreground/80 px-3 py-1 text-[11px] font-medium">
-                概览
-              </p>
+        <nav className={cn(collapsed ? "flex flex-col items-center gap-1.5" : "flex flex-col gap-5")}>
+          {dashboard &&
+            (collapsed ? (
               <SidebarLink
                 node={dashboard}
                 pathname={pathname}
                 onNavigate={onNavigate}
+                collapsed
               />
-            </div>
-          )}
+            ) : (
+              <div className="space-y-1">
+                <p className="text-muted-foreground/80 px-3 py-1 text-[11px] font-medium">
+                  概览
+                </p>
+                <SidebarLink
+                  node={dashboard}
+                  pathname={pathname}
+                  onNavigate={onNavigate}
+                />
+              </div>
+            ))}
 
           {nodes.map((node) => {
             if (node.path === ROUTES.dashboard) return null;
@@ -177,6 +204,51 @@ export function SidebarNav({ nodes, onNavigate }: SidebarNavProps) {
               const groupHasActive = children.some((child) =>
                 isNavActive(pathname, child.path)
               );
+
+              if (collapsed) {
+                // 折叠态分组以图标展示，悬停/点击弹出子页面列表。
+                return (
+                  <DropdownMenu key={node.id}>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        title={node.name}
+                        aria-label={node.name}
+                        className={cn(
+                          "flex size-10 items-center justify-center rounded-lg transition-colors",
+                          groupHasActive
+                            ? "brand-gradient text-white shadow-md shadow-blue-600/25"
+                            : "text-muted-foreground hover:bg-primary/10 hover:text-primary"
+                        )}
+                      >
+                        {iconFor(node)}
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="right" align="start" sideOffset={8} className="min-w-44">
+                      <DropdownMenuLabel className="text-muted-foreground text-xs font-medium">
+                        {node.name}
+                      </DropdownMenuLabel>
+                      {children.map((child) => {
+                        const active = isNavActive(pathname, child.path);
+                        return (
+                          <DropdownMenuItem key={child.id} asChild>
+                            <Link
+                              href={child.path}
+                              onClick={onNavigate}
+                              aria-current={active ? "page" : undefined}
+                              className={cn(active && "text-primary font-medium")}
+                            >
+                              {iconFor(child)}
+                              <span className="truncate">{child.name}</span>
+                            </Link>
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                );
+              }
+
               const open = groupOverrides[groupKey] ?? groupHasActive;
 
               return (
@@ -184,8 +256,10 @@ export function SidebarNav({ nodes, onNavigate }: SidebarNavProps) {
                   <button
                     type="button"
                     className={cn(
-                      "hover:bg-accent/60 flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-semibold transition-colors",
-                      groupHasActive ? "text-foreground" : "text-foreground/80"
+                      "flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-semibold transition-colors",
+                      groupHasActive
+                        ? "bg-primary/[0.08] text-primary"
+                        : "text-foreground/75 hover:bg-primary/[0.06] hover:text-foreground"
                     )}
                     aria-expanded={open}
                     onClick={() => toggleGroup(groupKey, open)}
@@ -224,6 +298,7 @@ export function SidebarNav({ nodes, onNavigate }: SidebarNavProps) {
                 node={node}
                 pathname={pathname}
                 onNavigate={onNavigate}
+                collapsed={collapsed}
               />
             );
           })}
@@ -237,10 +312,12 @@ function SidebarLink({
   node,
   pathname,
   onNavigate,
+  collapsed = false,
 }: {
   node: NavNode;
   pathname: string;
   onNavigate?: () => void;
+  collapsed?: boolean;
 }) {
   const active = isNavActive(pathname, node.path);
 
@@ -248,16 +325,19 @@ function SidebarLink({
     <Link
       href={node.path}
       onClick={onNavigate}
+      title={collapsed ? node.name : undefined}
+      aria-label={collapsed ? node.name : undefined}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all",
+        "group relative flex items-center rounded-xl text-sm transition-all",
+        collapsed ? "size-10 justify-center" : "gap-3 px-3 py-2",
         active
-          ? "bg-primary/10 text-primary shadow-primary/10 font-semibold shadow-xs ring-1 ring-primary/15 ring-inset"
-          : "text-muted-foreground hover:bg-accent/70 hover:text-accent-foreground font-medium"
+          ? "brand-gradient font-semibold text-white shadow-md shadow-blue-600/25"
+          : "text-muted-foreground hover:bg-primary/10 hover:text-primary font-medium"
       )}
     >
       {iconFor(node)}
-      <span className="truncate">{node.name}</span>
+      {collapsed ? null : <span className="truncate">{node.name}</span>}
     </Link>
   );
 }

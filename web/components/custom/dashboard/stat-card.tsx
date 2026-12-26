@@ -5,15 +5,58 @@ import { cn } from "@/lib/utils";
 
 export type StatTone = "blue" | "emerald" | "violet" | "cyan" | "amber" | "orange" | "rose" | "slate";
 
-const tones: Record<StatTone, { bar: string; icon: string }> = {
-  blue: { bar: "border-t-blue-500/70", icon: "bg-blue-500/10 text-blue-600 dark:text-blue-400" },
-  emerald: { bar: "border-t-emerald-500/70", icon: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
-  violet: { bar: "border-t-violet-500/70", icon: "bg-violet-500/10 text-violet-600 dark:text-violet-400" },
-  cyan: { bar: "border-t-cyan-500/70", icon: "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400" },
-  amber: { bar: "border-t-amber-500/70", icon: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
-  orange: { bar: "border-t-orange-500/70", icon: "bg-orange-500/10 text-orange-600 dark:text-orange-400" },
-  rose: { bar: "border-t-rose-500/70", icon: "bg-rose-500/10 text-rose-600 dark:text-rose-400" },
-  slate: { bar: "border-t-slate-500/70", icon: "bg-slate-500/10 text-slate-600 dark:text-slate-400" },
+const tones: Record<
+  StatTone,
+  { bar: string; icon: string; blob: string; glow: string }
+> = {
+  blue: {
+    bar: "border-t-blue-500/80",
+    icon: "from-blue-500 to-cyan-400 shadow-blue-500/30",
+    blob: "bg-blue-500",
+    glow: "hover:shadow-blue-500/15",
+  },
+  emerald: {
+    bar: "border-t-emerald-500/80",
+    icon: "from-emerald-500 to-teal-400 shadow-emerald-500/30",
+    blob: "bg-emerald-500",
+    glow: "hover:shadow-emerald-500/15",
+  },
+  violet: {
+    bar: "border-t-violet-500/80",
+    icon: "from-violet-500 to-fuchsia-400 shadow-violet-500/30",
+    blob: "bg-violet-500",
+    glow: "hover:shadow-violet-500/15",
+  },
+  cyan: {
+    bar: "border-t-cyan-500/80",
+    icon: "from-cyan-500 to-sky-400 shadow-cyan-500/30",
+    blob: "bg-cyan-500",
+    glow: "hover:shadow-cyan-500/15",
+  },
+  amber: {
+    bar: "border-t-amber-500/80",
+    icon: "from-amber-500 to-yellow-400 shadow-amber-500/30",
+    blob: "bg-amber-500",
+    glow: "hover:shadow-amber-500/15",
+  },
+  orange: {
+    bar: "border-t-orange-500/80",
+    icon: "from-orange-500 to-amber-400 shadow-orange-500/30",
+    blob: "bg-orange-500",
+    glow: "hover:shadow-orange-500/15",
+  },
+  rose: {
+    bar: "border-t-rose-500/80",
+    icon: "from-rose-500 to-pink-400 shadow-rose-500/30",
+    blob: "bg-rose-500",
+    glow: "hover:shadow-rose-500/15",
+  },
+  slate: {
+    bar: "border-t-slate-500/80",
+    icon: "from-slate-600 to-slate-400 shadow-slate-500/30",
+    blob: "bg-slate-500",
+    glow: "hover:shadow-slate-500/15",
+  },
 };
 
 interface StatCardProps {
@@ -37,13 +80,26 @@ export function StatCard({
   return (
     <Card
       className={cn(
-        "gap-0 border-t-2 py-3 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md motion-reduce:hover:translate-y-0",
+        "group relative gap-0 overflow-hidden border-t-2 py-3 transition-all hover:-translate-y-0.5 hover:shadow-lg motion-reduce:hover:translate-y-0",
         colors.bar,
+        colors.glow,
         className
       )}
     >
-      <CardContent className="flex items-center gap-3 px-4">
-        <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", colors.icon)}>
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute -top-10 -right-8 size-24 rounded-full opacity-15 blur-2xl transition-opacity group-hover:opacity-35",
+          colors.blob
+        )}
+      />
+      <CardContent className="relative flex items-center gap-3 px-4">
+        <span
+          className={cn(
+            "flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-lg",
+            colors.icon
+          )}
+        >
           <Icon className="size-4.5" />
         </span>
         <div className="min-w-0">
