@@ -8,7 +8,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LogIn,
-  Map,
+  Map as MapIcon,
   Monitor,
   Paperclip,
   ReceiptText,
@@ -205,7 +205,7 @@ export const NAV_DEFINITION: readonly NavNode[] = [
         id: "region",
         name: "行政区划",
         path: ROUTES.regions,
-        icon: Map,
+        icon: MapIcon,
         permission: "system:region:list",
       },
     ],
@@ -314,6 +314,44 @@ export const NAV_DEFINITION: readonly NavNode[] = [
     hidden: true,
   },
 ];
+
+/** 左侧一级导航分段定义；把顶层分组归入主段，用于两级侧栏。 */
+export interface NavSection {
+  key: string;
+  /** 一级导航短标签。 */
+  label: string;
+  icon: LucideIcon;
+  /** 该主段包含的顶层导航分组 id。 */
+  groupIds: readonly string[];
+}
+
+/** 一级导航分段：数组顺序即侧栏 Rail 的展示顺序。 */
+export const NAV_SECTIONS: readonly NavSection[] = [
+  { key: "access", label: "权限", icon: ShieldCheck, groupIds: ["access"] },
+  { key: "user", label: "用户", icon: Users, groupIds: ["user"] },
+  { key: "payment", label: "支付", icon: ReceiptText, groupIds: ["payment"] },
+  { key: "open", label: "开放", icon: Code2, groupIds: ["open"] },
+  { key: "settings", label: "设置", icon: Settings2, groupIds: ["settings"] },
+  { key: "security", label: "审计", icon: ScrollText, groupIds: ["security"] },
+  { key: "ops", label: "运维", icon: Wrench, groupIds: ["ops"] },
+];
+
+/** 主段及其下当前账号可见的分组。 */
+export interface NavSectionEntry {
+  section: NavSection;
+  groups: NavNode[];
+}
+
+/** 按可见导航树生成主段列表，过滤掉没有任何可见分组的主段。 */
+export function buildNavSections(nodes: readonly NavNode[]): NavSectionEntry[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  return NAV_SECTIONS.map((section) => ({
+    section,
+    groups: section.groupIds
+      .map((id) => byId.get(id))
+      .filter((group): group is NavNode => Boolean(group && group.children && group.children.length > 0)),
+  })).filter((entry) => entry.groups.length > 0);
+}
 
 /** 路径 → 页面标题与图标，由导航配置派生，不包含分组节点。 */
 const ROUTE_META: Record<string, RouteMeta> = Object.fromEntries(

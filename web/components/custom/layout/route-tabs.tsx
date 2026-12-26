@@ -14,7 +14,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { ROUTES, routeTitle } from "@/lib/nav";
+import { ROUTES, routeIcon, routeTitle } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 interface RouteTab {
@@ -163,122 +163,133 @@ export function RouteTabs() {
   if (tabs.length === 0) return null;
 
   return (
-    <div className="relative min-w-0">
-      <div
-        ref={scrollRef}
-        className="flex items-center gap-1 overflow-x-auto py-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        role="tablist"
-        aria-label="已打开页面"
-      >
-        {tabs.map((tab, index) => {
-          const active = tab.path === pathname;
-          const closable = tab.path !== ROUTES.dashboard;
-          const hasOtherTabs = tabs.some(
-            (item, itemIndex) =>
-              itemIndex !== index && item.path !== ROUTES.dashboard
-          );
-          const hasLeftTabs = tabs
-            .slice(0, index)
-            .some((item) => item.path !== ROUTES.dashboard);
-          const hasRightTabs = tabs
-            .slice(index + 1)
-            .some((item) => item.path !== ROUTES.dashboard);
+    <div className="mx-3 flex shrink-0 items-center pt-3">
+      <div className="relative min-w-0 flex-1">
+        <div
+          ref={scrollRef}
+          className="flex items-center gap-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="tablist"
+          aria-label="已打开页面"
+        >
+          {tabs.map((tab, index) => {
+            const active = tab.path === pathname;
+            const closable = tab.path !== ROUTES.dashboard;
+            const Icon = routeIcon(tab.path);
+            const hasOtherTabs = tabs.some(
+              (item, itemIndex) =>
+                itemIndex !== index && item.path !== ROUTES.dashboard
+            );
+            const hasLeftTabs = tabs
+              .slice(0, index)
+              .some((item) => item.path !== ROUTES.dashboard);
+            const hasRightTabs = tabs
+              .slice(index + 1)
+              .some((item) => item.path !== ROUTES.dashboard);
 
-          return (
-            <ContextMenu key={tab.path}>
-              <ContextMenuTrigger asChild>
-                <div
-                  data-active={active ? "true" : undefined}
-                  className={cn(
-                    "group flex h-8 shrink-0 items-center rounded-full text-sm transition-colors",
-                    active
-                      ? "brand-gradient font-medium text-white shadow-sm shadow-blue-600/25"
-                      : "text-muted-foreground hover:bg-primary/10 hover:text-primary"
-                  )}
-                  onAuxClick={(event) => {
-                    // 鼠标中键关闭标签，与浏览器标签行为一致。
-                    if (event.button === 1 && closable) {
-                      event.preventDefault();
-                      closeTab(tab.path);
-                    }
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    title={tab.title}
-                    aria-selected={active}
-                    className="max-w-44 truncate py-1 pr-1.5 pl-3.5"
-                    onClick={() => router.push(tab.path)}
+            return (
+              <ContextMenu key={tab.path}>
+                <ContextMenuTrigger asChild>
+                  <div
+                    data-active={active ? "true" : undefined}
+                    className={cn(
+                      "group flex h-8 shrink-0 items-center rounded-lg text-[13px] transition-colors",
+                      active
+                        ? "bg-primary/10 text-primary font-medium"
+                        : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+                    )}
+                    onAuxClick={(event) => {
+                      // 鼠标中键关闭标签，与浏览器标签行为一致。
+                      if (event.button === 1 && closable) {
+                        event.preventDefault();
+                        closeTab(tab.path);
+                      }
+                    }}
                   >
-                    {tab.title}
-                  </button>
-                  {closable ? (
                     <button
                       type="button"
-                      className={cn(
-                        "mr-1 grid size-5 place-items-center rounded-full transition-all",
-                        active
-                          ? "text-white/80 hover:bg-white/20 hover:text-white"
-                          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-primary/15 hover:text-primary focus-visible:opacity-100"
-                      )}
-                      aria-label={`关闭 ${tab.title}`}
-                      title={`关闭 ${tab.title}`}
-                      onClick={() => closeTab(tab.path)}
+                      role="tab"
+                      title={tab.title}
+                      aria-selected={active}
+                      className="flex h-full cursor-pointer items-center gap-1.5 pr-1 pl-3"
+                      onClick={() => router.push(tab.path)}
                     >
-                      <X className="size-3" />
+                      {Icon ? (
+                        <Icon
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            active ? "text-primary" : "text-muted-foreground"
+                          )}
+                        />
+                      ) : null}
+                      <span className="max-w-36 truncate">{tab.title}</span>
                     </button>
-                  ) : null}
-                </div>
-              </ContextMenuTrigger>
-              <ContextMenuContent className="w-44">
-                <ContextMenuItem
-                  disabled={!closable}
-                  onSelect={() => closeTab(tab.path)}
-                >
-                  <X className="size-4" />
-                  关闭
-                </ContextMenuItem>
-                <ContextMenuItem
-                  disabled={!hasOtherTabs}
-                  onSelect={() => closeOthers(tab.path)}
-                >
-                  <XCircle className="size-4" />
-                  关闭其他
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                  disabled={!hasLeftTabs}
-                  onSelect={() => closeLeft(index)}
-                >
-                  <ArrowLeft className="size-4" />
-                  关闭左侧所有
-                </ContextMenuItem>
-                <ContextMenuItem
-                  disabled={!hasRightTabs}
-                  onSelect={() => closeRight(index)}
-                >
-                  <ArrowRight className="size-4" />
-                  关闭右侧所有
-                </ContextMenuItem>
-              </ContextMenuContent>
-            </ContextMenu>
-          );
-        })}
-      </div>
+                    {closable ? (
+                      <button
+                        type="button"
+                        className={cn(
+                          "mr-1 grid size-5 cursor-pointer place-items-center rounded-sm transition-colors",
+                          active
+                            ? "opacity-70 hover:bg-primary/15 hover:opacity-100"
+                            : "opacity-60 hover:bg-foreground/10 hover:opacity-100"
+                        )}
+                        aria-label={`关闭 ${tab.title}`}
+                        title={`关闭 ${tab.title}`}
+                        onClick={() => closeTab(tab.path)}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    ) : null}
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent className="w-44">
+                  <ContextMenuItem
+                    disabled={!closable}
+                    onSelect={() => closeTab(tab.path)}
+                  >
+                    <X className="size-4" />
+                    关闭
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    disabled={!hasOtherTabs}
+                    onSelect={() => closeOthers(tab.path)}
+                  >
+                    <XCircle className="size-4" />
+                    关闭其他
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    disabled={!hasLeftTabs}
+                    onSelect={() => closeLeft(index)}
+                  >
+                    <ArrowLeft className="size-4" />
+                    关闭左侧所有
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    disabled={!hasRightTabs}
+                    onSelect={() => closeRight(index)}
+                  >
+                    <ArrowRight className="size-4" />
+                    关闭右侧所有
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            );
+          })}
+        </div>
 
-      {scrollEdges.left ? (
-        <div
-          aria-hidden
-          className="from-background pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r to-transparent"
-        />
-      ) : null}
-      {scrollEdges.right ? (
-        <div
-          aria-hidden
-          className="from-background pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l to-transparent"
-        />
-      ) : null}
+        {scrollEdges.left ? (
+          <div
+            aria-hidden
+            className="from-background pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r to-transparent"
+          />
+        ) : null}
+        {scrollEdges.right ? (
+          <div
+            aria-hidden
+            className="from-background pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l to-transparent"
+          />
+        ) : null}
+      </div>
     </div>
   );
 }

@@ -13,7 +13,7 @@ export function ThemeToggle() {
       type="button"
       variant="ghost"
       size="icon"
-      className="relative"
+      className="relative size-8"
       aria-label="切换主题"
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
     >
