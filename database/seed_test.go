@@ -79,7 +79,7 @@ func TestSeedInsertsMissingBuiltins(t *testing.T) {
 	require.NoError(t, database.Where("code = ?", "system:dashboard:view").First(&target).Error)
 	require.NoError(t, database.Model(&target).Association("Roles").Clear())
 	require.NoError(t, database.Unscoped().Delete(&model.Permission{}, target.ID).Error)
-	require.NoError(t, database.Where("name = ?", "仪表盘").Delete(&model.PermissionGroup{}).Error)
+	require.NoError(t, database.Where("name = ?", "概览").Delete(&model.PermissionGroup{}).Error)
 
 	// 自定义权限与已有内置权限的修改都应保留。
 	custom := model.Permission{Code: "custom:keep", Name: "保留权限", Status: model.StatusEnabled}
@@ -94,7 +94,7 @@ func TestSeedInsertsMissingBuiltins(t *testing.T) {
 	require.NoError(t, database.Preload("Group").
 		Where("code = ?", "system:dashboard:view").First(&restored).Error)
 	require.NotNil(t, restored.Group)
-	assert.Equal(t, "仪表盘", restored.Group.Name)
+	assert.Equal(t, "概览", restored.Group.Name)
 	assert.True(t, restored.BuiltIn)
 
 	var preserved model.Permission
@@ -105,6 +105,53 @@ func TestSeedInsertsMissingBuiltins(t *testing.T) {
 
 func testSeedConfig() config.Config {
 	return config.Config{Admin: config.Admin{Username: "admin", Password: "admin123"}}
+}
+
+// TestSeedReclassifiesLegacyPermissionGroups 验证已有数据会把内置权限同步到新分组并清理空旧分组。
+func TestSeedReclassifiesLegacyPermissionGroups(t *testing.T) {
+	ctx := context.Background()
+	database := newTestDB(t)
+	require.NoError(t, Seed(ctx, database, testSeedConfig()))
+
+	legacyRoleGroup := model.PermissionGroup{Name: "角色管理", Sort: 200}
+	require.NoError(t, database.Create(&legacyRoleGroup).Error)
+	require.NoError(t, database.Model(&model.Permission{}).
+		Where("code = ?", "system:role:list").Update("group_id", legacyRoleGroup.ID).Error)
+
+	legacyTaskGroup := model.PermissionGroup{Name: "定时任务", Sort: 1000}
+	require.NoError(t, database.Create(&legacyTaskGroup).Error)
+	require.NoError(t, database.Model(&model.Permission{}).
+		Where("code = ?", "system:task:list").Update("group_id", legacyTaskGroup.ID).Error)
+	custom := model.Permission{
+		Code: "custom:keep", Name: "保留权限", GroupID: legacyTaskGroup.ID, Status: model.StatusEnabled,
+	}
+	require.NoError(t, database.Create(&custom).Error)
+
+	require.NoError(t, Seed(ctx, database, testSeedConfig()))
+
+	var rolePerm model.Permission
+	require.NoError(t, database.Preload("Group").
+		Where("code = ?", "system:role:list").First(&rolePerm).Error)
+	require.NotNil(t, rolePerm.Group)
+	assert.Equal(t, "权限管理", rolePerm.Group.Name)
+
+	var taskPerm model.Permission
+	require.NoError(t, database.Preload("Group").
+		Where("code = ?", "system:task:list").First(&taskPerm).Error)
+	require.NotNil(t, taskPerm.Group)
+	assert.Equal(t, "系统工具", taskPerm.Group.Name)
+
+	var roleGroupCount int64
+	require.NoError(t, database.Model(&model.PermissionGroup{}).
+		Where("name = ?", "角色管理").Count(&roleGroupCount).Error)
+	assert.Zero(t, roleGroupCount, "已空的旧内置分组应被清理")
+
+	// 旧分组里仍有自定义权限时保留分组与权限。
+	var keptGroup model.PermissionGroup
+	require.NoError(t, database.First(&keptGroup, legacyTaskGroup.ID).Error)
+	var keptCustom model.Permission
+	require.NoError(t, database.Where("code = ?", "custom:keep").First(&keptCustom).Error)
+	assert.Equal(t, legacyTaskGroup.ID, keptCustom.GroupID)
 }
 
 // TestSeedRegions 验证内嵌的 2024 省市区数据会写入并按 code 幂等。

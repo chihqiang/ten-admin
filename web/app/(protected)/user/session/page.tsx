@@ -225,7 +225,7 @@ function UserSessionContent() {
   return (
     <ListPage
       header={(
-      <PageHeader title="用户会话" refreshing={sessionsQuery.isFetching} onRefresh={() => void sessionsQuery.refetch()} />
+      <PageHeader title="用户在线会话" refreshing={sessionsQuery.isFetching} onRefresh={() => void sessionsQuery.refetch()} />
       )}
       filters={(
       <FilterBar

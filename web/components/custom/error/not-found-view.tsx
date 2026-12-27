@@ -18,7 +18,7 @@ export function NotFoundView() {
       <Button asChild className="mt-6">
         <Link href={ROUTES.dashboard}>
           <Home className="size-4" />
-          返回仪表盘
+          返回概览
         </Link>
       </Button>
     </div>

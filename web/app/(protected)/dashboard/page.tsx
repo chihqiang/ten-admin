@@ -79,7 +79,7 @@ export default function DashboardPage() {
     const message =
       summaryQuery.error instanceof ApiError
         ? summaryQuery.error.message
-        : "仪表盘数据加载失败，请稍后重试。";
+        : "概览数据加载失败，请稍后重试。";
     return (
       <div className="space-y-4">
         <Alert variant="destructive">

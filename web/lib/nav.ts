@@ -82,16 +82,16 @@ export const ROUTES = {
 export const NAV_DEFINITION: readonly NavNode[] = [
   {
     id: "dashboard",
-    name: "仪表盘",
+    name: "概览",
     path: ROUTES.dashboard,
     icon: LayoutDashboard,
     permission: "system:dashboard:view",
   },
   {
-    id: "access",
-    name: "权限管理",
+    id: "accounts",
+    name: "账号管理",
     path: "/access",
-    icon: ShieldCheck,
+    icon: UserCog,
     children: [
       {
         id: "account",
@@ -100,6 +100,21 @@ export const NAV_DEFINITION: readonly NavNode[] = [
         icon: Users,
         permission: "system:account:list",
       },
+      {
+        id: "online",
+        name: "账号在线会话",
+        path: ROUTES.online,
+        icon: Monitor,
+        permission: "system:session:list",
+      },
+    ],
+  },
+  {
+    id: "access",
+    name: "权限管理",
+    path: "/access",
+    icon: ShieldCheck,
+    children: [
       {
         id: "role",
         name: "角色管理",
@@ -143,13 +158,29 @@ export const NAV_DEFINITION: readonly NavNode[] = [
         icon: UserCog,
         permission: "system:user-group:list",
       },
+    ],
+  },
+  {
+    id: "user-sessions",
+    name: "会话管理",
+    path: "/user",
+    icon: Monitor,
+    children: [
       {
         id: "user-session",
-        name: "用户会话",
+        name: "用户在线会话",
         path: ROUTES.userSessions,
         icon: Monitor,
         permission: "system:user-session:list",
       },
+    ],
+  },
+  {
+    id: "member",
+    name: "会员运营",
+    path: "/member",
+    icon: CalendarCheck,
+    children: [
       {
         id: "checkin",
         name: "会员签到",
@@ -161,7 +192,7 @@ export const NAV_DEFINITION: readonly NavNode[] = [
   },
   {
     id: "payment",
-    name: "支付管理",
+    name: "财务",
     path: "/payment",
     icon: ReceiptText,
     children: [
@@ -207,6 +238,28 @@ export const NAV_DEFINITION: readonly NavNode[] = [
         path: ROUTES.regions,
         icon: MapIcon,
         permission: "system:region:list",
+      },
+    ],
+  },
+  {
+    id: "tools",
+    name: "系统工具",
+    path: "/ops",
+    icon: Wrench,
+    children: [
+      {
+        id: "task",
+        name: "定时任务",
+        path: ROUTES.tasks,
+        icon: Clock3,
+        permission: "system:task:list",
+      },
+      {
+        id: "attachment",
+        name: "附件管理",
+        path: ROUTES.attachments,
+        icon: Paperclip,
+        permission: "system:attachment:list",
       },
     ],
   },
@@ -259,35 +312,6 @@ export const NAV_DEFINITION: readonly NavNode[] = [
         icon: LogIn,
         permission: "system:audit:login:list",
       },
-      {
-        id: "online",
-        name: "在线账号",
-        path: ROUTES.online,
-        icon: Monitor,
-        permission: "system:session:list",
-      },
-    ],
-  },
-  {
-    id: "ops",
-    name: "系统运维",
-    path: "/ops",
-    icon: Wrench,
-    children: [
-      {
-        id: "task",
-        name: "定时任务",
-        path: ROUTES.tasks,
-        icon: Clock3,
-        permission: "system:task:list",
-      },
-      {
-        id: "attachment",
-        name: "附件管理",
-        path: ROUTES.attachments,
-        icon: Paperclip,
-        permission: "system:attachment:list",
-      },
     ],
   },
   // 以下页面不在侧边栏展示，但参与页面标题与权限判断。
@@ -327,13 +351,16 @@ export interface NavSection {
 
 /** 一级导航分段：数组顺序即侧栏 Rail 的展示顺序。 */
 export const NAV_SECTIONS: readonly NavSection[] = [
-  { key: "access", label: "权限", icon: ShieldCheck, groupIds: ["access"] },
-  { key: "user", label: "用户", icon: Users, groupIds: ["user"] },
-  { key: "payment", label: "支付", icon: ReceiptText, groupIds: ["payment"] },
-  { key: "open", label: "开放", icon: Code2, groupIds: ["open"] },
-  { key: "settings", label: "设置", icon: Settings2, groupIds: ["settings"] },
-  { key: "security", label: "审计", icon: ScrollText, groupIds: ["security"] },
-  { key: "ops", label: "运维", icon: Wrench, groupIds: ["ops"] },
+  { key: "user", label: "用户", icon: Users, groupIds: ["user", "user-sessions"] },
+  { key: "operations", label: "运营", icon: CalendarCheck, groupIds: ["member"] },
+  { key: "payment", label: "财务", icon: ReceiptText, groupIds: ["payment"] },
+  { key: "access", label: "账户", icon: ShieldCheck, groupIds: ["accounts", "access"] },
+  {
+    key: "system",
+    label: "系统",
+    icon: Settings2,
+    groupIds: ["settings", "tools", "security", "open"],
+  },
 ];
 
 /** 主段及其下当前账号可见的分组。 */

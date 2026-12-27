@@ -70,8 +70,8 @@ interface Crumb {
 function buildBreadcrumbs(trail: NavNode[], pathname: string, pageTitle: string): Crumb[] {
   const root: Crumb =
     pathname === ROUTES.dashboard
-      ? { key: "root", label: "控制台" }
-      : { key: "root", label: "控制台", href: ROUTES.dashboard };
+      ? { key: "root", label: "概览" }
+      : { key: "root", label: "概览", href: ROUTES.dashboard };
   const crumbs: Crumb[] = [root];
   if (pathname === ROUTES.dashboard) return crumbs;
 
@@ -80,7 +80,7 @@ function buildBreadcrumbs(trail: NavNode[], pathname: string, pageTitle: string)
     if (crumbs[crumbs.length - 1]?.label === node.name) continue;
     crumbs.push({ key: node.id, label: node.name });
   }
-  if (trail.length === 0 && pageTitle !== "控制台" && crumbs.at(-1)?.label !== pageTitle) {
+  if (trail.length === 0 && pageTitle !== "概览" && crumbs.at(-1)?.label !== pageTitle) {
     crumbs.push({ key: "title", label: pageTitle });
   }
   return crumbs;

@@ -29,7 +29,7 @@ export function RouteTabs() {
   const pathname = normalizeAppPath(usePathname());
   const router = useRouter();
   const [tabs, setTabs] = useState<RouteTab[]>([
-    { path: ROUTES.dashboard, title: routeTitle(ROUTES.dashboard) ?? "仪表盘" },
+    { path: ROUTES.dashboard, title: routeTitle(ROUTES.dashboard) ?? "概览" },
   ]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });

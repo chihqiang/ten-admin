@@ -183,7 +183,7 @@ function OnlinePageContent() {
   return (
     <ListPage
       header={(
-      <PageHeader title="在线会话" refreshing={sessionsQuery.isFetching} onRefresh={() => void sessionsQuery.refetch()} />
+      <PageHeader title="账号在线会话" refreshing={sessionsQuery.isFetching} onRefresh={() => void sessionsQuery.refetch()} />
       )}
       filters={(
       <FilterBar

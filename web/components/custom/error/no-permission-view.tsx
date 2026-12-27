@@ -16,7 +16,7 @@ export function NoPermissionView() {
         当前账号没有访问该页面的权限，请联系管理员分配对应角色。
       </p>
       <Button asChild variant="outline" className="mt-6">
-        <Link href={ROUTES.dashboard}>返回仪表盘</Link>
+        <Link href={ROUTES.dashboard}>返回概览</Link>
       </Button>
     </div>
   );
